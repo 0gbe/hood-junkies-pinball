@@ -62,6 +62,7 @@ function loadAssets() {
 const Audio = (() => {
   let ac = null, master = null, sfxBus = null, musBus = null, noiseBuf = null;
   let muted = false, musicOn = true, nextBeat = 0, step = 0, timer = null, playing = false;
+  let acidOn = false, acidBus = null, vibGain = null; // bonus-table warp: slowed, detuned, wobbling trap
   function init() {
     if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
     try {
@@ -85,7 +86,7 @@ const Audio = (() => {
   function b808(t, bus, freq, dur, vol = 0.8, slideTo = 0) {
     const o = ac.createOscillator(), g = ac.createGain(), sh = ac.createWaveShaper();
     const curve = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 2.2); }
-    sh.curve = curve; o.type = 'sine'; o.frequency.setValueAtTime(freq * 2.2, t); o.frequency.exponentialRampToValueAtTime(freq, t + 0.05);
+    sh.curve = curve; o.type = 'sine'; vib(o, bus); o.frequency.setValueAtTime(freq * 2.2, t); o.frequency.exponentialRampToValueAtTime(freq, t + 0.05);
     if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur * 0.9);
     env(g, t, 0.004, vol, dur); o.connect(sh); sh.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.05);
   }
@@ -95,8 +96,28 @@ const Audio = (() => {
     const g = ac.createGain(); env(g, t, 0.001, vol, dur);
     s.connect(f); f.connect(g); g.connect(bus); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
   }
+  function vib(o, bus) { if (acidOn && vibGain && bus === acidBus) try { vibGain.connect(o.detune); } catch (e) {} }
+  function ensureAcid() {
+    if (acidBus || !ok()) return;
+    try {
+      acidBus = ac.createGain(); acidBus.gain.value = 1.1;
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1000; lp.Q.value = 6;
+      const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 96 / 60 / 2; lg.gain.value = 700; lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
+      const warble = ac.createDelay(0.2); warble.delayTime.value = 0.02; // tape warble = slow pitch wobble on everything
+      const wo = ac.createOscillator(), wg = ac.createGain(); wo.frequency.value = 0.4; wg.gain.value = 0.009; wo.connect(wg); wg.connect(warble.delayTime); wo.start();
+      const echo = ac.createDelay(1.5), fb = ac.createGain(), wet = ac.createGain(); echo.delayTime.value = 60 / 96 * 0.75; fb.gain.value = 0.42; wet.gain.value = 0.45;
+      acidBus.connect(lp); lp.connect(warble); warble.connect(musBus); warble.connect(echo); echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(musBus);
+      const vo = ac.createOscillator(); vo.frequency.value = 4.6; vibGain = ac.createGain(); vibGain.gain.value = 30; vo.connect(vibGain); vo.start();
+    } catch (e) { acidBus = null; }
+  }
+  function pad(t, f, dur, vol) { // detuned, slow-swelling saw pad for the trip
+    const g = ac.createGain(), lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    [-14, 9, 1205].forEach(c => { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = c; vib(o, acidBus); o.connect(lp); o.start(t); o.stop(t + dur + 0.05); });
+    lp.connect(g); g.connect(acidBus);
+  }
   function tone(t, bus, type, f, dur, vol, f2) {
-    const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t);
+    const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); vib(o, bus);
     if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
     env(g, t, 0.005, vol, dur); o.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.05);
   }
@@ -131,6 +152,8 @@ const Audio = (() => {
     thump() { if (!ok()) return; const t = ac.currentTime; kick(t, sfxBus, 0.9, 120, 38, 0.5); },
     tick() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'square', 1500, 0.02, 0.05); },
     start() { if (!ok()) return; const t = ac.currentTime; horn(t, 1.1, 0.2, 440); b808(t, sfxBus, 49, 1.2, 0.9, 41); },
+    laced() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'sawtooth', 620, 1.4, 0.09, 38); tone(t + 0.05, sfxBus, 'sawtooth', 627, 1.4, 0.07, 41); b808(t + 0.2, sfxBus, 41, 1.6, 0.8, 30); noise(t, sfxBus, 1.2, 0.12, 0, 700); },
+    comedown() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'triangle', 90, 1.1, 0.12, 720); tone(t + 0.1, sfxBus, 'sine', 180, 1.0, 0.08, 1100); kick(t + 1.05, sfxBus, 0.9, 140, 40, 0.5); },
     gameover() { if (!ok()) return; const t = ac.currentTime; [392, 349, 311, 262].forEach((f, i) => b808(t + i * 0.28, sfxBus, f / 4, 0.4, 0.7)); },
   };
   // ---- trap beat: 140bpm, half-time snare, rolling hats, 808 slides
@@ -141,22 +164,27 @@ const Audio = (() => {
     if (!ok() || !playing) return;
     while (nextBeat < ac.currentTime + 0.12) {
       const i = step % 32, t = nextBeat, bar = Math.floor(step / 32);
+      const A = acidOn && acidBus, bus = A ? acidBus : musBus, st = A ? 60 / 96 / 4 : s16, pf = A ? 0.84 : 1; // trip: 96bpm, ~3 semitones flat
       if (musicOn) {
-        if (kickPat[i]) kick(t, musBus, 0.9);
-        if (bassNotes[i]) b808(t, musBus, bassNotes[i], s16 * (i % 16 === 0 ? 5 : 3), 0.55, (i === 22 && bar % 2) ? bassNotes[i] * 0.75 : 0);
-        if (i % 16 === 8) { noise(t, musBus, 0.18, 0.45, 0, 1800); noise(t + 0.01, musBus, 0.12, 0.3, 5000); }
+        if (kickPat[i]) kick(t, bus, 0.9, 150 * pf, 42 * pf, A ? 0.6 : 0.45);
+        if (bassNotes[i]) { b808(t, bus, bassNotes[i] * pf, st * (i % 16 === 0 ? 5 : 3), 0.55, (i === 22 && bar % 2) ? bassNotes[i] * 0.75 * pf : 0); if (A) b808(t, bus, bassNotes[i] * pf * 1.013, st * 3, 0.25, bassNotes[i] * pf * 0.7); }
+        if (i % 16 === 8) { noise(t, bus, 0.18, 0.45, 0, 1800 * pf); noise(t + 0.01, bus, 0.12, 0.3, 5000); }
         const roll = (bar % 2 === 1 && i >= 28) || (i >= 12 && i < 14 && bar % 4 === 3);
-        if (roll) { for (let k = 0; k < 3; k++) noise(t + k * s16 / 3, musBus, 0.025, 0.12, 8000); }
-        else if (i % 2 === 0) noise(t, musBus, 0.03, i % 4 === 0 ? 0.16 : 0.09, 8000);
-        if (i % 8 === 6 && bar % 2) tone(t, musBus, 'triangle', [622, 587, 523, 466][bar % 4], s16 * 2, 0.04);
+        if (roll) { for (let k = 0; k < 3; k++) noise(t + k * st / 3, bus, 0.025, 0.12, 8000); }
+        else if (i % 2 === 0) noise(t, bus, 0.03, i % 4 === 0 ? 0.16 : 0.09, 8000);
+        if (i % 8 === 6 && bar % 2) tone(t, bus, 'triangle', [622, 587, 523, 466][bar % 4] * pf, st * 2, A ? 0.06 : 0.04);
+        if (A && i % 16 === 0) pad(t, [87.3, 77.8, 98, 73.4][(bar * 2 + (i ? 1 : 0)) % 4] * pf, st * 16, 0.05);
+        if (A && i % 4 === 2) tone(t, bus, 'sine', [1244, 1174, 1046, 932, 1396][(step >> 2) % 5] * pf, st * 3, 0.025, [1244, 1174, 1046, 932, 1396][(step >> 2) % 5] * pf * 0.94);
       }
-      nextBeat += s16; step++;
+      nextBeat += st; step++;
     }
   }
   return {
     init, S,
     startMusic() { if (!ok()) return; if (!playing) { playing = true; nextBeat = ac.currentTime + 0.05; step = 0; } if (!timer) timer = setInterval(schedule, 25); },
     stopMusic() { playing = false; },
+    acid(on) { if (on) { ensureAcid(); acidOn = !!acidBus; } else { acidOn = false; if (vibGain) try { vibGain.disconnect(); } catch (e) {} } },
+    get acidOn() { return acidOn; },
     toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.8; return muted; },
     get muted() { return muted; },
   };
@@ -309,7 +337,7 @@ function stepFlippers(h) {
 }
 function physicsTick() {
   const h = TICK / SUBSTEPS;
-  const balls = G.balls;
+  const balls = G.balls, TT = G.acid ? TA : T; // bonus table swaps in its own (real) collision geometry; flippers are shared
   for (let s = 0; s < SUBSTEPS; s++) {
     stepFlippers(h);
     for (const b of balls) {
@@ -318,12 +346,12 @@ function physicsTick() {
       b.vy += GRAV * h;
       b.x += b.vx * h; b.y += b.vy * h;
       for (let it = 0; it < 2; it++) {
-        for (const sg of T.segs) if (sg.on) hitSeg(b, sg);
-        for (const c of T.circs) if (c.on) hitCirc(b, c);
+        for (const sg of TT.segs) if (sg.on) hitSeg(b, sg);
+        for (const c of TT.circs) if (c.on) hitCirc(b, c);
         for (const f of T.flippers) hitFlipper(b, f);
       }
       const sp = Math.hypot(b.vx, b.vy); if (sp > MAX_SPEED) { b.vx *= MAX_SPEED / sp; b.vy *= MAX_SPEED / sp; }
-      sensors(b, px, py);
+      if (G.acid) acidSensors(b, px, py); else sensors(b, px, py);
     }
     for (let i = 0; i < balls.length; i++) for (let j = i + 1; j < balls.length; j++)
       if (balls[i].state === 'play' && balls[j].state === 'play') ballBall(balls[i], balls[j]);
@@ -350,6 +378,7 @@ function newGameState() {
     ballSave: 0, saveFlash: 0, serveQueue: 0, serveT: 0, rocks: [], rockT: 2, storm: 0,
     ballStartScore: 0, ballJrok: 0, skill: { lane: 0, t: 0 }, bonusX: 1, laneSpin: 0,
     combo: { last: '', t: 0, n: 0 }, ghost: { shot: 'lramp', t: 0 },
+    acid: null, acidNext: ACID.first, acidVisits: 0, acidFade: 0, acidLast: null,
   });
   T.drops.forEach(d => d.on = true); T.punches.forEach(p => p.lit = false);
 }
@@ -401,7 +430,7 @@ function callout(title, sub = '', color = LIME, dur = 1.8) {
 }
 function charPop(i, text) { FX.chars = [{ i, t: 0, dur: 2.4, text, side: i % 2 }]; }
 function shake(n) { FX.shake = Math.min(18, FX.shake + n); }
-function flash(c, a = 0.35) { FX.flash = a; FX.flashColor = c; }
+function flash(c, a = 0.35) { if (G.acid) return; FX.flash = a; FX.flashColor = c; } // no full-screen flashes on the trip (photosensitivity)
 function burst(x, y, color, n = 14, sp = 260) {
   if (headless) return;
   for (let i = 0; i < n; i++) { const a = rand(0, Math.PI * 2), v = rand(sp * 0.3, sp);
@@ -416,6 +445,7 @@ function puff(x, y, color = 'rgba(160,255,60,', n = 2) {
 
 // ---------------------------------------------------------------- contacts & sensors
 function onContact(b, o, imp, nx, ny) {
+  if (o.acid) { acidContact(b, o, imp, nx, ny); return; }
   if (o.kind === 'bumper') {
     const vn = b.vx * nx + b.vy * ny; if (vn < 820) { b.vx += (820 - vn) * nx; b.vy += (820 - vn) * ny; }
     if (o.cool > 0) return; o.cool = 0.06; o.flash = 1;
@@ -603,17 +633,291 @@ function spawnRock(force) {
   G.rocks.push({ x, y, t: 0, got: false, life: G.storm > 0 ? 9 : 14, ph: rand(0, 6) });
 }
 
+// ---------------------------------------------------------------- ACID TRIP bonus table ("THE TRAP GOT LACED")
+// Pass the score threshold → the ball leaves for a separate 30 s table, then comes back through The Trap with a ball save.
+// Collision geometry here is real and static; all the melting / breathing / kaleidoscope is drawn on top as an effect.
+const ACID = { first: 1500000, grow: 2.5, dur: 30 };
+const TA = { segs: [], circs: [], flippers: null, bumpers: [], stands: [], slings: [], walls: [], arc: [] };
+const LACED = ['L', 'A', 'C', 'E', 'D'];
+function buildAcid() {
+  const seg = (ax, ay, bx, by, o = {}) => {
+    const sg = Object.assign({ type: 'seg', ax, ay, bx, by, r: 4, e: 0.42, f: 0.06, kind: 'wall', on: true, cool: 0, acid: true }, o);
+    const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy); sg.len = L; sg.tx = dx / L; sg.ty = dy / L; TA.segs.push(sg); return sg;
+  };
+  const poly = (pts, o) => { TA.walls.push(pts); for (let i = 0; i < pts.length - 1; i++) seg(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], o); };
+  const circ = (x, y, r, o = {}) => { const c = Object.assign({ type: 'circ', x, y, r, e: 0.5, kind: 'post', on: true, cool: 0, flash: 0, acid: true }, o); TA.circs.push(c); return c; };
+  const arc = []; for (let i = 0; i <= 48; i++) { const a = Math.PI + (i / 48) * Math.PI; arc.push([280 + 260 * Math.cos(a), 300 + 260 * Math.sin(a)]); }
+  TA.arc = arc;
+  poly([[186, 975], [20, 880], [20, 300]]); poly(arc); poly([[540, 300], [540, 880], [374, 975]]);
+  [[[100, 792], [100, 876], [164, 922]], [[460, 792], [460, 876], [396, 922]]].forEach((p, i) => {
+    seg(p[0][0], p[0][1], p[1][0], p[1][1], { r: 5 }); seg(p[1][0], p[1][1], p[2][0], p[2][1], { r: 5 });
+    const k = seg(p[2][0], p[2][1], p[0][0], p[0][1], { r: 5, e: 0.6, kind: 'acidsling', side: i }); k.flash = 0; k.pts = p; TA.slings.push(k);
+  });
+  [[170, 345, 30, 0], [390, 345, 30, 1], [280, 480, 38, -1]].forEach(([x, y, r, i]) => TA.bumpers.push(circ(x, y, r, { kind: 'acidbumper', e: 0.9, face: i })));
+  for (let i = 0; i < 5; i++) TA.stands.push(circ(180 + i * 50, 178, 11, { kind: 'acidstand', e: 0.55, idx: i }));
+  TA.flippers = T.flippers;
+}
+function acidHue(k = 0, l = 60) { return `hsl(${((72 + (G.acid ? G.acid.el : 0) * 14 + k) % 360 + 360) % 360},100%,${l}%)`; }
+function acidContact(b, o, imp, nx, ny) {
+  const A = G.acid; if (!A) return;
+  if (o.kind === 'acidbumper') {
+    const vn = b.vx * nx + b.vy * ny; if (vn < 820) { b.vx += (820 - vn) * nx; b.vy += (820 - vn) * ny; }
+    if (o.cool > 0) return; o.cool = 0.06; o.flash = 1; Audio.S.bumper(); shake(3); burst(o.x, o.y, acidHue(o.x), 10, 240);
+    if (o.face < 0) { addScore(20000, o.x, o.y - 50, 'THIRD EYE'); addJrok(3); A.eye++; } else { addScore(10000, o.x, o.y - 40); addJrok(2); }
+  } else if (o.kind === 'acidsling') {
+    if (imp < 70 || o.cool > 0) return;
+    b.vx += nx * 620; b.vy += ny * 620; o.cool = 0.1; o.flash = 1; Audio.S.sling(); shake(2); addScore(5000);
+  } else if (o.kind === 'acidstand') {
+    if (imp < 40 || o.cool > 0) return; o.cool = 0.25; o.flash = 1; Audio.S.target();
+    if (!A.laced[o.idx] && A.resetT <= 0) {
+      A.laced[o.idx] = true; addScore(25000, o.x, o.y + 34, LACED[o.idx]);
+      if (A.laced.every(Boolean)) { A.fully++; const v = addScore(250000); addJrok(12); callout('FULLY LACED', 'THE WALLS ARE COOKING · +' + fmt(v), LIME, 1.8); Audio.S.jackpot(); A.resetT = 1.2; }
+    } else addScore(10000);
+  } else if (o.kind === 'wall') { if (imp > 900) Audio.S.wall(imp); }
+}
+function acidSensors(b) {
+  const A = G.acid; if (!A || b.state !== 'play') return;
+  for (const r of A.rocks) if (!r.got && Math.abs(b.x - r.x) < 30 && Math.abs(b.y - r.y) < 30 && Math.hypot(b.x - r.x, b.y - r.y) < 28) {
+    r.got = true; r.respawn = 1.2; A.rocksGot++; Audio.S.rock(); burst(r.x, r.y, LIME, 14, 240); addJrok(4, r.x, r.y); addScore(15000);
+  }
+}
+function tryAcid() {
+  if (G.acid || G.mode !== 'play' || G.score < G.acidNext) return;
+  const b = G.balls[0];
+  if (G.multiball || G.wizard || G.serveQueue > 0 || G.balls.length !== 1 || !b || b.state !== 'play' || inShooter(b)) return; // wait for a calm single ball
+  G.acidVisits++; G.stats.acid = (G.stats.acid || 0) + 1;
+  G.acid = { t: ACID.dur, el: 0, start: G.score, threshold: G.acidNext, visit: G.acidVisits, rocks: [], laced: [false, false, false, false, false],
+    resetT: 0, drains: 0, rocksGot: 0, eye: 0, fully: 0, ballNum: G.ballNum };
+  for (let i = 0; i < 7; i++) G.acid.rocks.push({ ph: i * 0.9, sp: (i % 2 ? 0.55 : -0.45) * (1 + i * 0.06), rr: 120 + (i * 37) % 95, got: false, respawn: 0, x: 280, y: 560 });
+  TA.circs.forEach(c => { c.cool = 0; c.flash = 0; }); TA.slings.forEach(s => s.flash = 0);
+  b.state = 'acidhold'; b.held = 0; b.holdFor = 1.6; b.x = 280; b.y = 640; b.vx = b.vy = 0; b.trail.length = 0; b.hist.length = 0; b.longHist.length = 0; b.ramp = null;
+  FX.pops = []; FX.callouts = []; FX.chars = []; FX.flash = 0;
+  callout('THE TRAP GOT LACED', `${ACID.dur} SECONDS ON THE OTHER SIDE · HOLD ON`, LIME, 2.8);
+  Audio.S.laced(); Audio.acid(true); acidQualityInit();
+}
+function acidRespawn(b) { // draining on the trip never costs the ball
+  const A = G.acid; A.drains++; G.stats.acidDrains = (G.stats.acidDrains || 0) + 1;
+  b.state = 'acidhold'; b.held = 0; b.holdFor = 0.8; b.x = 280; b.y = 640; b.vx = b.vy = 0; b.trail.length = 0;
+  Audio.S.saucer(); pop(280, 600, "STILL TRIPPIN'", LIME);
+}
+function acidUpdate(dt) {
+  const A = G.acid; A.t -= dt; A.el += dt;
+  physicsTick();
+  for (const b of G.balls) {
+    if (b.state === 'acidhold') {
+      b.held += dt; b.x = 280; b.y = 640; b.vx = b.vy = 0;
+      if (b.held >= b.holdFor) { b.state = 'play'; b.vx = rand(-280, 280); b.vy = -rand(950, 1250); b.hist.length = 0; b.longHist.length = 0; Audio.S.thump(); }
+    }
+    watchdog(b, dt);
+  }
+  for (const c of TA.circs) { c.cool = Math.max(0, c.cool - dt); c.flash = Math.max(0, c.flash - dt * 3); }
+  for (const sg of TA.segs) if (sg.cool) sg.cool = Math.max(0, sg.cool - dt);
+  TA.slings.forEach(sg => sg.flash = Math.max(0, sg.flash - dt * 4));
+  if (A.resetT > 0) { A.resetT -= dt; if (A.resetT <= 0) A.laced = [false, false, false, false, false]; }
+  for (const r of A.rocks) {
+    if (r.got) { r.respawn -= dt; if (r.respawn <= 0) { r.got = false; r.ph = rand(0, 6.28); } }
+    const a = r.ph + A.el * r.sp, rad = r.rr * (0.85 + 0.15 * Math.sin(A.el * 0.9 + r.ph));
+    r.x = 280 + Math.cos(a) * rad * 0.95; r.y = 560 + Math.sin(a) * rad * 1.25;
+  }
+  if (A.t <= 0) acidExit();
+}
+function acidExit() {
+  const A = G.acid; if (!A) return;
+  const total = Math.floor(G.score - A.start);
+  G.acid = null; G.acidFade = 1.4; G.acidLast = { total, visit: A.visit };
+  G.acidNext = Math.ceil(Math.max(A.threshold * ACID.grow, G.score + A.threshold) / 10000) * 10000;
+  for (const b of G.balls) { b.state = 'held'; b.held = 0; b.holdFor = 1.4; b.x = SAUCER.x; b.y = SAUCER.y; b.vx = b.vy = 0; b.trail.length = 0; b.hist.length = 0; b.longHist.length = 0; b.ramp = null; }
+  G.ballSave = Math.max(G.ballSave, 8);
+  FX.pops = []; FX.callouts = [];
+  callout('COMING DOWN', `TRIP BONUS +${fmt(total)}`, LIME, 3.2);
+  Audio.acid(false); Audio.S.comedown();
+  (G.stats.acidTotals = G.stats.acidTotals || []).push(total);
+}
+// ---- trip visuals (render only; never touches physics)
+const AV = { q: 2, inited: false, reduce: false, fb: null, fb2: null, sc: 0.5, pl: null, plc: null, img: null, slowT: 0 };
+function acidQualityInit() {
+  if (AV.inited) return; AV.inited = true;
+  AV.reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  AV.q = AV.reduce ? 0 : (isTouch ? 1 : 2);
+}
+function avBuffers() {
+  const sc = AV.q >= 2 ? 0.5 : 0.36, w = Math.round(LW * sc), h = Math.round(TH * sc);
+  if (!AV.fb || AV.fb.width !== w) { const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }; AV.fb = mk(); AV.fb2 = mk(); AV.sc = sc; }
+  if (!AV.pl) { AV.pl = document.createElement('canvas'); AV.pl.width = 40; AV.pl.height = 72; AV.plc = AV.pl.getContext('2d'); AV.img = AV.plc.createImageData(40, 72); }
+}
+function avPlasma(t) { // smooth colour field cycling from brand lime through psychedelic hues (no strobing)
+  const d = AV.img.data, W = 40, H = 72, base = 72 + t * 14;
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i += 4) {
+    const v = Math.sin(x * 0.21 + t * 0.9) + Math.sin(y * 0.13 - t * 0.6) + Math.sin((x + y) * 0.11 + t * 0.7) + Math.sin(Math.hypot(x - 20, y - 36) * 0.28 - t * 1.3);
+    const hh = (((base + v * 40) % 360) + 360) % 360 / 60, l = 0.26 + 0.1 * Math.sin(v * 1.5 + t), cc = (1 - Math.abs(2 * l - 1)), xx = cc * (1 - Math.abs(hh % 2 - 1)), m = l - cc / 2;
+    let r = 0, g = 0, bl = 0; const k = hh | 0;
+    if (k === 0) { r = cc; g = xx; } else if (k === 1) { r = xx; g = cc; } else if (k === 2) { g = cc; bl = xx; } else if (k === 3) { g = xx; bl = cc; } else if (k === 4) { r = xx; bl = cc; } else { r = cc; bl = xx; }
+    d[i] = (r + m) * 255; d[i + 1] = (g + m) * 255; d[i + 2] = (bl + m) * 255; d[i + 3] = 255;
+  }
+  AV.plc.putImageData(AV.img, 0, 0);
+}
+function wob(x, y, t, R) { return [x + (Math.sin(y * 0.021 + t * 2.1) * 3.5 + Math.sin(y * 0.05 - t * 1.3) * 1.5) * R, y + HUD + Math.sin(x * 0.03 + t * 1.7) * 2.5 * R]; }
+function wobPath(pts, t, R, close) {
+  ctx.beginPath(); let first = true;
+  for (let i = 0; i < pts.length - (close ? 0 : 1); i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 18));
+    for (let k = 0; k <= n; k++) { if (k === 0 && !first) continue; const [x, y] = wob(lerp(ax, bx, k / n), lerp(ay, by, k / n), t, R); if (first) { ctx.moveTo(x, y); first = false; } else ctx.lineTo(x, y); }
+  }
+  if (close) ctx.closePath();
+}
+function kaleido(t, R) {
+  const cx = 280, cy = HUD + 470, rad = 250, segs = 8, src = AV.fb, s = AV.sc, sw = 150 * s;
+  ctx.save(); ctx.globalAlpha = 0.36;
+  for (let k = 0; k < segs; k++) {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.15 * R + k * Math.PI * 2 / segs); if (k % 2) ctx.scale(1, -1);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, rad, -Math.PI / segs - 0.01, Math.PI / segs + 0.01); ctx.closePath(); ctx.clip();
+    ctx.drawImage(src, 220 * s, 300 * s, sw, sw * 1.6, 0, -rad * 0.5, rad, rad);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function drawAcid(dt) {
+  const A = G.acid, t = A.el, R = AV.reduce ? 0.35 : 1;
+  avBuffers();
+  // quality fallback: if frames run slow for a while, drop a level (2 → 1 → 0)
+  if (t > 0.8) { AV.slowT = frameDt > 1 / 42 ? AV.slowT + frameDt : Math.max(0, AV.slowT - frameDt * 0.5); if (AV.slowT > 1.2 && AV.q > 0) { AV.q--; AV.slowT = 0; avBuffers(); } }
+  // 1. feedback buffer: last frame zoomed + turned (tunnel trails), colour plasma, floating / morphing / multiplying junkies
+  const f = AV.fb2, c = f.getContext('2d'), w = f.width, h = f.height, s = AV.sc;
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.fillStyle = INK; c.fillRect(0, 0, w, h);
+  if (AV.q > 0) { c.save(); c.globalAlpha = 0.84; c.translate(w / 2, h * 0.46); c.rotate(0.012 * Math.sin(t * 0.5) * R); const z = 1 + 0.03 * R; c.scale(z, z * (1 + 0.01 * Math.sin(t))); c.translate(-w / 2, -h * 0.46); c.drawImage(AV.fb, 0, 0); c.restore(); }
+  avPlasma(t); c.globalAlpha = AV.q > 0 ? 0.32 : 0.55; c.imageSmoothingEnabled = true; c.drawImage(AV.pl, 0, 0, w, h);
+  const maxN = AV.q >= 2 ? 22 : AV.q === 1 ? 13 : 6, n = Math.min(maxN, 5 + Math.floor(t / ACID.dur * maxN * 1.2));
+  c.globalAlpha = 0.9;
+  for (let i = 0; i < n; i++) {
+    const kind = i % 6, img = kind === 5 ? IMG.logo : (i % 12 < 6 ? IMG['face' + kind] : IMG['cut' + kind]); if (!img) continue;
+    const ph = i * 2.399, sp = 0.25 + (i % 5) * 0.06;
+    const x = (280 + Math.sin(t * sp * R + ph) * 230 + Math.sin(t * 0.37 + i) * 40) * s, y = (520 + Math.cos(t * sp * 0.8 * R + ph * 1.3) * 430) * s;
+    const sz = (60 + 40 * Math.sin(t * 0.9 + ph)) * s * (kind === 5 ? 1.5 : 1), sq = 1 + 0.28 * Math.sin(t * 1.6 + ph) * R, ar = img.height / img.width;
+    c.save(); c.translate(x, y); c.rotate((t * 0.4 + ph) * (i % 2 ? 1 : -1) * R); c.scale(sq, 2 - sq); c.drawImage(img, -sz / 2, -sz * ar / 2, sz, sz * ar); c.restore();
+  }
+  AV.fb2 = AV.fb; AV.fb = f;
+  // 2. compose: buffer + mirror + kaleidoscope
+  ctx.save(); ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip(); ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(AV.fb, 0, HUD, LW, TH);
+  if (AV.q >= 1) { ctx.save(); ctx.globalAlpha = 0.3; ctx.translate(LW, 0); ctx.scale(-1, 1); ctx.drawImage(AV.fb, 0, HUD, LW, TH); ctx.restore(); }
+  if (AV.q >= 2) kaleido(t, R);
+  // HOOD JUNKIES wordmark melting down the top of the table
+  const wm = IMG.wordmark;
+  if (wm) {
+    const W = 400, H = W * wm.height / wm.width, x0 = 80, y0 = HUD + 92, N = AV.q >= 1 ? 40 : 20, sw = wm.width / N;
+    ctx.globalAlpha = 0.55;
+    for (let i = 0; i < N; i++) {
+      const m = Math.max(0, Math.sin(i * 0.7 + t * 0.8)) * (0.35 + t / ACID.dur) * R, dy = m * 34 + Math.sin(t * 2 + i * 0.3) * 4 * R;
+      ctx.drawImage(wm, i * sw, 0, sw + 0.5, wm.height, x0 + i * W / N, y0 + dy, W / N + 0.6, H * (1 + m * 0.9));
+    }
+    ctx.globalAlpha = 1;
+  }
+  // dim everything outside the playfield so the real walls read clearly
+  ctx.beginPath(); ctx.rect(0, HUD, LW, TH);
+  const field = TA.walls[0].slice().concat(TA.arc.slice(1), TA.walls[2].slice(1)); // (186,975) … arc … (374,975)
+  field.forEach(([x, y], i) => { const [wx, wy] = wob(x, y, t, R); if (i) ctx.lineTo(wx, wy); else ctx.moveTo(wx, wy); });
+  ctx.lineTo(374, HUD + TH); ctx.lineTo(186, HUD + TH); ctx.closePath();
+  ctx.fillStyle = 'rgba(5,6,5,0.62)'; ctx.fill('evenodd');
+  // 3. breathing / melting geometry (drawn wobble ≤ ~6 px around the real collision lines)
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  TA.walls.forEach((pts, wi) => {
+    wobPath(pts, t, R, false);
+    ctx.strokeStyle = acidHue(wi * 90, 55); ctx.globalAlpha = 0.22; ctx.lineWidth = 16; ctx.stroke();
+    ctx.globalAlpha = 0.65; ctx.lineWidth = 6; ctx.stroke();
+    ctx.globalAlpha = 1; ctx.strokeStyle = '#f4ffd0'; ctx.lineWidth = 2.2; ctx.stroke();
+  });
+  for (const sl of TA.slings) {
+    wobPath(sl.pts, t, R, true); ctx.fillStyle = acidHue(180 + sl.side * 60, 50); ctx.globalAlpha = 0.25 + 0.5 * sl.flash; ctx.fill();
+    ctx.globalAlpha = 1; ctx.strokeStyle = sl.flash > 0.1 ? '#fff' : acidHue(sl.side * 60, 65); ctx.lineWidth = 4; ctx.stroke();
+  }
+  for (const b of TA.bumpers) {
+    const br = b.r * (1 + 0.07 * Math.sin(t * 2.4 + b.x) * R) + b.flash * 6;
+    ctx.globalAlpha = 0.35 + 0.4 * b.flash; ctx.fillStyle = acidHue(b.x, 50); ctx.beginPath(); ctx.arc(b.x, b.y + HUD, br + 10, 0, 6.2832); ctx.fill(); ctx.globalAlpha = 1;
+    if (b.face < 0) {
+      const lg = IMG.logo;
+      ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(b.x, b.y + HUD, br, 0, 6.2832); ctx.fill();
+      if (lg) { const sz = br * 2.6, ar = lg.height / lg.width; ctx.save(); ctx.translate(b.x, b.y + HUD); ctx.rotate(0.12 * Math.sin(t * 1.3) * R); ctx.scale(1 + 0.08 * Math.sin(t * 2) * R, 1 - 0.08 * Math.sin(t * 2) * R); ctx.drawImage(lg, -sz / 2, -sz * ar / 2 - 6, sz, sz * ar); ctx.restore(); }
+    } else {
+      const k = t / 3 + b.face * 2.5, i0 = Math.floor(k) % 5, i1 = (i0 + 1) % 5, mix = clamp((k % 1) * 3 - 2, 0, 1); // faces morph into each other
+      ctx.save(); ctx.beginPath(); ctx.arc(b.x, b.y + HUD, br, 0, 6.2832); ctx.clip(); ctx.fillStyle = INK; ctx.fill();
+      if (IMG['face' + i0]) { ctx.globalAlpha = 1 - mix; ctx.drawImage(IMG['face' + i0], b.x - br, b.y + HUD - br, br * 2, br * 2); }
+      if (IMG['face' + i1] && mix > 0) { ctx.globalAlpha = mix; ctx.drawImage(IMG['face' + i1], b.x - br, b.y + HUD - br, br * 2, br * 2); }
+      ctx.restore();
+    }
+    ctx.strokeStyle = b.flash > 0.1 ? '#fff' : acidHue(b.x + 120, 62); ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(b.x, b.y + HUD, br, 0, 6.2832); ctx.stroke();
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const st of TA.stands) {
+    const lit = A.laced[st.idx], y = st.y + HUD + Math.sin(t * 2 + st.idx) * 2 * R;
+    ctx.fillStyle = lit ? LIME : 'rgba(5,6,5,0.85)'; ctx.beginPath(); ctx.arc(st.x, y, st.r + 3, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = st.flash > 0.1 ? '#fff' : lit ? LIME : acidHue(st.idx * 50, 62); ctx.lineWidth = 3; ctx.stroke();
+    ctx.font = `14px ${FONT}`; ctx.fillStyle = lit ? INK : acidHue(st.idx * 50, 70); ctx.fillText(LACED[st.idx], st.x, y + 1);
+  }
+  // swirling $JROK rocks (collectible) with afterimages
+  const rk = IMG.rock;
+  for (const r of A.rocks) {
+    if (r.got) continue;
+    for (let g = 3; g >= 0; g--) {
+      const tt = t - g * 0.07, a = r.ph + tt * r.sp, rad = r.rr * (0.85 + 0.15 * Math.sin(tt * 0.9 + r.ph)), x = 280 + Math.cos(a) * rad * 0.95, y = 560 + Math.sin(a) * rad * 1.25 + HUD;
+      ctx.globalAlpha = g ? 0.18 : 1; const sz = 34 + (g ? 0 : 4 * Math.sin(t * 3 + r.ph));
+      if (!g) { ctx.fillStyle = acidHue(r.ph * 50, 55); ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(x, y, 24, 0, 6.2832); ctx.fill(); ctx.globalAlpha = 1; }
+      if (rk) { ctx.save(); ctx.translate(x, y); ctx.rotate(tt * 2); ctx.drawImage(rk, -sz / 2, -sz / 2, sz, sz); ctx.restore(); }
+      else { ctx.fillStyle = LIME; ctx.beginPath(); ctx.arc(x, y, sz / 3, 0, 6.2832); ctx.fill(); }
+    }
+  }
+  ctx.globalAlpha = 1;
+  // ball afterimages (double vision) under the real ball
+  for (const b of G.balls) {
+    b.ghosts = b.ghosts || []; b.ghosts.push([b.x, b.y]); if (b.ghosts.length > 9) b.ghosts.shift();
+    b.ghosts.forEach(([gx, gy], i) => { ctx.globalAlpha = 0.07 + i * 0.03; ctx.fillStyle = acidHue(i * 36, 60); ctx.beginPath(); ctx.arc(gx + Math.sin(t * 2 + i) * 3 * R, gy + HUD, b.r * (1.6 - i * 0.05), 0, 6.2832); ctx.fill(); });
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+  drawFlippers();
+}
+function drawAcidTop() {
+  const A = G.acid; if (!A) return; const t = A.el, left = Math.max(0, A.t), secs = Math.ceil(left);
+  ctx.save();
+  for (const b of G.balls) { ctx.strokeStyle = LIME; ctx.globalAlpha = 0.9; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.x, b.y + HUD, b.r + 4, 0, 6.2832); ctx.stroke(); } // keep the real ball readable
+  ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.font = `13px ${FONT}`; ctx.fillStyle = PAPER; ctx.fillText('TRIP', 552, HUD + 20);
+  const big = secs <= 5 ? 50 + 5 * Math.sin(t * 3.2) : 46; ctx.font = `${big}px ${FONT}`; ctx.lineWidth = 6; ctx.strokeStyle = INK; ctx.strokeText(String(secs), 552, HUD + 84); ctx.fillStyle = secs <= 5 ? '#fff' : acidHue(0, 62); ctx.fillText(String(secs), 552, HUD + 84);
+  ctx.textAlign = 'left'; ctx.font = `12px ${FONT}`; ctx.fillStyle = PAPER; ctx.fillText('THE OTHER SIDE', 14, HUD + 28);
+  ctx.font = `18px ${FONT}`; ctx.fillStyle = acidHue(140, 65); ctx.fillText('+' + fmt(G.score - A.start), 14, HUD + 52);
+  // melting countdown bar in the right gutter
+  const bx = 558, by0 = HUD + 330, bhMax = 720, bh = bhMax * left / ACID.dur;
+  ctx.fillStyle = 'rgba(204,255,0,0.1)'; ctx.fillRect(bx, by0, 24, bhMax);
+  const gr = ctx.createLinearGradient(0, by0 + bhMax - bh, 0, by0 + bhMax); gr.addColorStop(0, acidHue(0, 60)); gr.addColorStop(0.5, acidHue(120, 55)); gr.addColorStop(1, acidHue(240, 55));
+  ctx.fillStyle = gr; ctx.fillRect(bx, by0 + bhMax - bh, 24, bh);
+  for (let i = 0; i < 3; i++) drip(ctx, bx + 4 + i * 8, by0 + bhMax - bh, 6 + 8 * (0.5 + 0.5 * Math.sin(t * 1.5 + i * 2)), 4, acidHue(i * 40, 60));
+  if (secs <= 5) { ctx.textAlign = 'center'; ctx.font = `14px ${FONT}`; ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.75 + 0.25 * Math.sin(t * 3); ctx.fillText('COMING DOWN', 280, HUD + 1085); }
+  // smooth fade-in on entry
+  if (t < 1.2) { ctx.globalAlpha = (1 - t / 1.2) * 0.85; ctx.fillStyle = INK; ctx.fillRect(0, HUD, LW, TH); }
+  ctx.restore();
+}
+function drawAcidFade(dt) { // the trip's afterglow fades smoothly off the main table
+  G.acidFade = Math.max(0, G.acidFade - dt); if (!AV.fb) return;
+  ctx.save(); ctx.globalAlpha = (G.acidFade / 1.4) * 0.7; ctx.drawImage(AV.fb, 0, HUD, LW, TH); ctx.restore();
+}
+
 // ---------------------------------------------------------------- highscores
 const HS_KEY = 'hoodjunkies_pinball_scores_v1';
 const DEFAULT_HS = [['OVR', 12000000], ['TRP', 8000000], ['ROK', 6000000], ['JNK', 4500000], ['COK', 3500000],
   ['FNZ', 2500000], ['NUL', 1800000], ['PAK', 1200000], ['CUZ', 800000], ['HOD', 400000]];
 function loadScores() {
-  try { const s = JSON.parse(localStorage.getItem(HS_KEY)); if (Array.isArray(s) && s.length) return s.filter(e => Array.isArray(e) && typeof e[1] === 'number').slice(0, 10); } catch (e) {}
+  try { const s = JSON.parse(localStorage.getItem(HS_KEY)); if (Array.isArray(s) && s.length) return s.filter(e => Array.isArray(e) && typeof e[1] === 'number').slice(0, 10).map(e => [cleanName(e[0]) || 'JNK', e[1], typeof e[2] === 'number' ? e[2] : 0, cleanHandle(e[3])]); } catch (e) {}
   return DEFAULT_HS.map(e => e.slice());
 }
 function saveScores(list) { try { localStorage.setItem(HS_KEY, JSON.stringify(list.slice(0, 10))); } catch (e) {} }
 const NAME_BAD = /[^A-Z0-9$!\-_ ]/g;
 function cleanName(s, max) { return String(s == null ? '' : s).toUpperCase().replace(NAME_BAD, '').trim().slice(0, max || 3); }
+// X handles: validated to ^[A-Za-z0-9_]{1,15}$ (leading @ stripped). Online they ride in the guest name as "ABC @handle".
+const HANDLE_KEY = 'hoodjunkies_pinball_xhandle_v1', HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
+function cleanHandle(h) { if (typeof h !== 'string') return ''; h = h.trim().replace(/^@+/, ''); return HANDLE_RE.test(h) ? h : ''; }
+function splitName(raw) { const t = String(raw == null ? '' : raw).trim(), m = t.match(/^(.*?)\s*@([A-Za-z0-9_]{1,15})$/); return m ? [cleanName(m[1], 10) || '???', m[2]] : [cleanName(t, 10) || '???', '']; }
+function joinName(name, handle) { const h = cleanHandle(handle); return h ? name + ' @' + h : name; }
+function xUrl(h) { h = cleanHandle(h); return h ? 'https://x.com/' + h : null; }
+function storedHandle() { try { return cleanHandle(localStorage.getItem(HANDLE_KEY) || ''); } catch (e) { return ''; } }
 let HS = DEFAULT_HS.map(e => e.slice());
 function qualifies(score) { return score > 0 && (HS.length < 10 || score > HS[HS.length - 1][1] || qualifiesOnline(score)); }
 // ---------------------------------------------------------------- online high scores (LootLocker guest leaderboards)
@@ -631,7 +935,7 @@ function getPid() {
   try { let p = localStorage.getItem(PID_KEY); if (!p || !/^[A-Za-z0-9_-]{8,64}$/.test(p)) { p = 'hj-' + rndHex(12); localStorage.setItem(PID_KEY, p); } return p; }
   catch (e) { return NET.pidMem || (NET.pidMem = 'hj-' + rndHex(12)); }
 }
-function loadPending() { try { const q = JSON.parse(localStorage.getItem(PEND_KEY)); if (Array.isArray(q)) return q.filter(e => e && typeof e.score === 'number' && typeof e.name === 'string' && Array.isArray(e.boards)); } catch (e) {} return []; }
+function loadPending() { try { const q = JSON.parse(localStorage.getItem(PEND_KEY)); if (Array.isArray(q)) return q.filter(e => e && typeof e.score === 'number' && typeof e.name === 'string' && Array.isArray(e.boards)).map(e => Object.assign(e, { name: cleanName(e.name) || 'JNK', handle: cleanHandle(e.handle) })); } catch (e) {} return []; }
 function savePending(q) { NET.pend = q.length; try { localStorage.setItem(PEND_KEY, JSON.stringify(q.slice(0, 20))); } catch (e) {} }
 // fetch with a hard timeout; resolves {status, ok, json}, rejects on network error/timeout
 function lootFetch(url, opts, ms) {
@@ -673,8 +977,8 @@ function normItems(j) {
   const a = j && Array.isArray(j.items) ? j.items : [], pid = NET.sess ? NET.sess.pid : null, out = [];
   for (const it of a) {
     const sc = Number(it && it.score); if (!isFinite(sc) || sc < 0) continue;
-    const pl = it.player || {}, nm = cleanName(typeof it.metadata === 'string' && it.metadata.trim() ? it.metadata : pl.name, 10) || '???';
-    out.push([nm, Math.floor(sc), pid != null && (String(it.member_id) === pid || String(pl.id) === pid)]);
+    const pl = it.player || {}, [nm, hd] = splitName(typeof it.metadata === 'string' && it.metadata.trim() ? it.metadata : pl.name);
+    out.push([nm, Math.floor(sc), pid != null && (String(it.member_id) === pid || String(pl.id) === pid), hd]);
   }
   return out.sort((x, y) => y[1] - x[1]).slice(0, 10);
 }
@@ -690,9 +994,9 @@ function scheduleRetry() {
   clearTimeout(NET.retryT); NET.retryN = Math.min(NET.retryN + 1, 5);
   NET.retryT = setTimeout(() => { NET.retryT = null; flushPending(); }, Math.min(300000, 10000 * Math.pow(2, NET.retryN)));
 }
-function queueSubmit(name, score) {
+function queueSubmit(name, score, handle) {
   if (!netOn() || !(score > 0)) return;
-  const q = loadPending(); q.push({ name, score, ts: Date.now(), boards: BOARD_KEYS.slice(), tries: 0 }); savePending(q.slice(-20));
+  const q = loadPending(); q.push({ name, score, handle: cleanHandle(handle), ts: Date.now(), boards: BOARD_KEYS.slice(), tries: 0 }); savePending(q.slice(-20));
   NET.retryN = 0; flushPending();
 }
 function flushPending() {
@@ -701,11 +1005,13 @@ function flushPending() {
   const c = netCfg(); NET.flushing = true; clearTimeout(NET.retryT); NET.retryT = null;
   const step = () => {
     const e = q[0]; if (!e) return Promise.resolve();
-    const setName = NET.lastName === e.name ? Promise.resolve() : netApi('PATCH', 'game/player/name', { name: e.name }).then(() => { NET.lastName = e.name; }, err => { if (!permanentErr(err)) throw err; });
+    const full = joinName(e.name, e.handle);
+    const patch = n => netApi('PATCH', 'game/player/name', { name: n }).then(() => { NET.lastName = n; });
+    const setName = NET.lastName === full ? Promise.resolve() : patch(full).catch(err => { if (!permanentErr(err)) throw err; if (full !== e.name) return patch(e.name).catch(er2 => { if (!permanentErr(er2)) throw er2; }); });
     return setName.then(() => {
       const next = () => {
         const b = e.boards[0]; if (!b) return Promise.resolve();
-        return netApi('POST', 'game/leaderboards/' + c.boards[b].key + '/submit', { score: e.score, member_id: NET.sess.pid, metadata: e.name })
+        return netApi('POST', 'game/leaderboards/' + c.boards[b].key + '/submit', { score: e.score, member_id: NET.sess.pid, metadata: full })
           .then(() => { e.boards.shift(); savePending(q); return next(); }, err => { if (permanentErr(err)) { e.boards.shift(); savePending(q); return next(); } throw err; });
       };
       return next();
@@ -742,13 +1048,85 @@ function tabHit(x, y) { if (y < HUD + 180 || y > HUD + 232 || x < TAB_X - 6 || x
 const INIT = { letters: [0, 0, 0], pos: 0, newIdx: -1 };
 const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$!-_ ';
 function commitInitials() {
-  const name = cleanName(INIT.letters.map(i => ALPHA[i]).join('')) || 'JNK', sc = Math.floor(G.score);
-  HS.push([name, sc, Date.now()]); HS.sort((a, b) => b[1] - a[1]); HS = HS.slice(0, 10);
+  INIT.name = cleanName(INIT.letters.map(i => ALPHA[i]).join('')) || 'JNK'; INIT.score = Math.floor(G.score);
+  if (headless || !document.body) { finishEntry(''); return; }
+  G.mode = 'handle'; G.modeT = 0; showHandleUI(); // optional X handle step (real <input>, so phone keyboards open)
+}
+function finishEntry(handle) {
+  const name = INIT.name || 'JNK', sc = INIT.score || 0, h = cleanHandle(handle);
+  HS.push([name, sc, Date.now(), h]); HS.sort((a, b) => b[1] - a[1]); HS = HS.slice(0, 10);
   INIT.newIdx = HS.findIndex(e => e[0] === name && e[1] === sc);
   saveScores(HS); G.stats.saved++;
-  queueSubmit(name, sc);
+  queueSubmit(name, sc, h);
   goScores();
 }
+// ---- X handle entry overlay (DOM built with createElement/textContent only)
+const HUI = { el: null, input: null, err: null };
+function handleUI() {
+  if (HUI.el) return HUI;
+  const css = document.createElement('style');
+  css.textContent = `#hjHandle{position:fixed;z-index:20;display:none;flex-direction:column;align-items:stretch;gap:.7em;box-sizing:border-box;font-family:"Velum Stroke","Arial Black",Impact,sans-serif;color:#ccff00}
+#hjHandle .hjh-row{display:flex;align-items:center;border:3px solid #ccff00;background:#050605;padding:.15em .6em;box-shadow:0 0 14px rgba(204,255,0,.35)}
+#hjHandle .hjh-at{font-size:1.7em;margin-right:.15em}
+#hjHandle input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#ccff00;font-family:"Velum Stroke","Space Grotesk",system-ui,sans-serif;caret-color:#ccff00;padding:.45em 0;letter-spacing:0}
+#hjHandle input::placeholder{color:#55642f}
+#hjHandle .hjh-btns{display:flex;gap:.8em}
+#hjHandle button{flex:1;font:inherit;font-size:1.3em;padding:.55em 0;cursor:pointer;background:#050605;color:#ccff00;border:3px solid #ccff00;touch-action:manipulation}
+#hjHandle button.hjh-save{background:#ccff00;color:#050605}
+#hjHandle .hjh-err{min-height:1.1em;font-size:.85em;color:#ff4d3d;text-align:center}
+#hjHandle button:focus-visible,#hjHandle input:focus-visible{outline:2px dashed #fff;outline-offset:3px}`;
+  document.head.appendChild(css);
+  const el = document.createElement('div'); el.id = 'hjHandle'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Add your X handle (optional)');
+  const row = document.createElement('label'); row.className = 'hjh-row';
+  const at = document.createElement('span'); at.className = 'hjh-at'; at.textContent = '@';
+  const input = document.createElement('input');
+  input.type = 'text'; input.maxLength = 16; input.placeholder = 'yourhandle'; input.autocomplete = 'off'; input.spellcheck = false; input.name = 'xhandle';
+  input.setAttribute('autocapitalize', 'none'); input.setAttribute('autocorrect', 'off'); input.setAttribute('enterkeyhint', 'done'); input.setAttribute('aria-label', 'X handle (optional)');
+  const err = document.createElement('div'); err.className = 'hjh-err'; err.setAttribute('aria-live', 'polite');
+  const btns = document.createElement('div'); btns.className = 'hjh-btns';
+  const skip = document.createElement('button'); skip.type = 'button'; skip.className = 'hjh-skip'; skip.textContent = 'SKIP';
+  const save = document.createElement('button'); save.type = 'button'; save.className = 'hjh-save'; save.textContent = 'SAVE';
+  row.append(at, input); btns.append(skip, save); el.append(row, err, btns); document.body.appendChild(el);
+  input.addEventListener('input', () => { const c = input.value.replace(/^@+/, '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 15); if (c !== input.value) input.value = c; err.textContent = ''; G.modeT = 0; });
+  input.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); submitHandle(true); } else if (e.key === 'Escape') { e.preventDefault(); submitHandle(false); } });
+  save.addEventListener('click', () => submitHandle(true)); skip.addEventListener('click', () => submitHandle(false));
+  [save, skip].forEach(b => b.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') submitHandle(false); }));
+  Object.assign(HUI, { el, input, err, save, skip }); return HUI;
+}
+function placeHandleUI() {
+  if (!HUI.el || HUI.el.style.display === 'none') return;
+  const r = canvas.getBoundingClientRect();
+  Object.assign(HUI.el.style, { left: (r.left + 80 * VS) + 'px', top: (r.top + (HUD + 410) * VS) + 'px', width: ((LW - 160) * VS) + 'px', fontSize: Math.max(11, 17 * VS) + 'px' });
+  HUI.input.style.fontSize = Math.max(16, 24 * VS) + 'px'; // >=16px so iOS does not zoom
+}
+function showHandleUI() {
+  const ui = handleUI(); ui.input.value = storedHandle(); ui.err.textContent = ''; ui.el.style.display = 'flex'; placeHandleUI();
+  try { ui.input.focus({ preventScroll: true }); if (ui.input.value) ui.input.select(); } catch (e) {}
+}
+function hideHandleUI() { if (HUI.el) { HUI.el.style.display = 'none'; try { HUI.input.blur(); } catch (e) {} } try { canvas.focus({ preventScroll: true }); } catch (e) {} }
+function submitHandle(save) {
+  if (G.mode !== 'handle') return;
+  let h = '';
+  if (save && HUI.input) {
+    const raw = HUI.input.value.trim().replace(/^@+/, '');
+    if (raw && !HANDLE_RE.test(raw)) { HUI.err.textContent = 'LETTERS, NUMBERS AND _ ONLY · MAX 15'; return; }
+    h = raw; if (h) try { localStorage.setItem(HANDLE_KEY, h); } catch (e) {}
+  }
+  hideHandleUI(); Audio.S.tick(); finishEntry(h);
+}
+function drawHandle() {
+  ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.82)'; ctx.fillRect(0, HUD, LW, TH); panel(HUD + 180, 560);
+  ctx.textAlign = 'center'; graffiti(ctx, 'NEW HIGH SCORE', LW / 2, HUD + 250, 44, -0.04, LIME, 1, 5, seeded(3), 500);
+  ctx.font = `30px ${FONT}`; ctx.fillStyle = '#fff'; ctx.fillText(`${INIT.name || ''}  ${fmt(INIT.score || 0)}`, LW / 2, HUD + 305);
+  fitFont(ctx, 'ADD YOUR X HANDLE', 24, 480); ctx.fillStyle = LIME; ctx.fillText('ADD YOUR X HANDLE', LW / 2, HUD + 355);
+  fitFont(ctx, 'OPTIONAL · THE WHOLE BLOCK SEES IT', 13, 480); ctx.fillStyle = '#8a9678'; ctx.fillText('OPTIONAL · THE WHOLE BLOCK SEES IT', LW / 2, HUD + 382);
+  ctx.font = `12px ${FONT}`; ctx.fillStyle = '#5f6955'; ctx.fillText(isTouch ? 'TAP SAVE OR SKIP' : 'ENTER = SAVE · ESC = SKIP', LW / 2, HUD + 700);
+  ctx.restore();
+}
+// clickable @handles on the boards (rects in logical coords, rebuilt every frame the board is drawn)
+const HANDLE_HITS = []; let pendingLink = null;
+function handleHit(x, y) { if (G.mode !== 'scores' && G.mode !== 'attract') return null; for (const r of HANDLE_HITS) if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.handle; return null; }
+function openX(h) { const u = xUrl(h); if (!u) return; try { window.open(u, '_blank', 'noopener,noreferrer'); } catch (e) {} }
 function goScores() { G.mode = 'scores'; G.modeT = 0; NET.tab = 0; Audio.stopMusic(); refreshBoards(true); }
 
 // ---------------------------------------------------------------- game flow
@@ -801,7 +1179,7 @@ function watchdog(b, dt) {
   if (b.state !== 'play') { b.hist.length = 0; b.longHist.length = 0; b.stuckT = 0; return; }
   // never-escape safety net
   if (!isFinite(b.x) || !isFinite(b.y) || !isFinite(b.vx) || !isFinite(b.vy)) { G.stats.nan++; teleport(b); return; }
-  if (b.y > TH + 10 && b.x < 541) { drainBall(b); return; }
+  if (b.y > TH + 10 && b.x < 541) { if (G.acid) acidRespawn(b); else drainBall(b); return; }
   if (b.x < 0 || b.x > LW || b.y < -40 || b.y > TH + 60) { G.stats.oob++; teleport(b); return; }
   if (inShooter(b) && b.y > 990) { // resting on the plunger is legit; auto-plunge after a while
     b.waitT += dt; b.stuckT = 0; b.hist.length = 0;
@@ -852,7 +1230,8 @@ function update(dt) {
   T.flippers[0].held = keys.left || touch.left || (bot && botState.flip[0]);
   T.flippers[1].held = keys.right || touch.right || (bot && botState.flip[1]);
   T.flippers.forEach(f => { if (f.held) f.lastHeld = G.time; });
-  T.flippers.forEach((f, i) => { if (f.held && !prevHeld[i]) { Audio.S.flipper(); G.laneSpin++; rotateLanes(i === 0 ? -1 : 1); } });
+  T.flippers.forEach((f, i) => { if (f.held && !prevHeld[i]) { Audio.S.flipper(); if (!G.acid) { G.laneSpin++; rotateLanes(i === 0 ? -1 : 1); } } });
+  if (G.acid) { acidUpdate(dt); if (bot) botThink(dt); return; } // main table state is frozen while tripping
   // plunger
   const pHeld = keys.plunge || touch.plunge || (bot && botState.plunge);
   if (pHeld) { plunge.held = true; plunge.p = Math.min(1, plunge.p + dt * 1.1); }
@@ -901,6 +1280,7 @@ function update(dt) {
   if (G.balls.length === 0 && G.serveQueue === 0 && G.mode === 'play') { // should never happen; recover
     serveBall();
   }
+  if (G.score >= G.acidNext) tryAcid();
   if (bot) botThink(dt);
 }
 function rotateLanes(dir) { // lane change: flippers rotate lit H-O-O-D lanes
@@ -1177,7 +1557,14 @@ function drawTable() {
   ctx.restore();
   if (pb && G.mode === 'play' && !headless) { ctx.save(); ctx.font = `11px ${FONT}`; ctx.fillStyle = LIME; ctx.textAlign = 'center'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 6);
     ctx.translate(561, 930 + HUD); ctx.rotate(-Math.PI / 2); ctx.fillText('HOLD SPACE · LAUNCH', 0, 4); ctx.restore(); }
-  // flippers
+  drawFlippers();
+  // ball save light
+  if (G.ballSave > 0) { ctx.save(); ctx.font = `13px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.globalAlpha = G.ballSave < 3 ? (Math.sin(t * 16) > 0 ? 1 : 0.2) : 0.95;
+    if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 10; } ctx.fillText('BALL SAVE', 280, 1045 + HUD); ctx.restore(); }
+  // ramps (elevated neon wireforms, drawn above playfield)
+  drawRamp(RAMP_L, LIME); drawRamp(RAMP_R, PINK);
+}
+function drawFlippers() {
   T.flippers.forEach(f => {
     const ca = Math.cos(f.a), sa = Math.sin(f.a), x0 = f.px, y0 = f.py + HUD, x1 = x0 + ca * f.len, y1 = y0 + sa * f.len;
     const nx = -sa, ny = ca;
@@ -1190,11 +1577,6 @@ function drawTable() {
     ctx.font = `9px ${FONT}`; ctx.save(); ctx.translate((x0 + x1) / 2, (y0 + y1) / 2); ctx.rotate(f.side ? f.a - Math.PI : f.a); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = INK; ctx.fillText('JUNKIE', 0, 1); ctx.restore();
     ctx.restore();
   });
-  // ball save light
-  if (G.ballSave > 0) { ctx.save(); ctx.font = `13px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.globalAlpha = G.ballSave < 3 ? (Math.sin(t * 16) > 0 ? 1 : 0.2) : 0.95;
-    if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 10; } ctx.fillText('BALL SAVE', 280, 1045 + HUD); ctx.restore(); }
-  // ramps (elevated neon wireforms, drawn above playfield)
-  drawRamp(RAMP_L, LIME); drawRamp(RAMP_R, PINK);
 }
 function drawRamp(path, col) {
   ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -1251,7 +1633,7 @@ function drawFX(dt) {
     ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.strokeText(p.text, p.x, p.y - p.t * 40); ctx.fillStyle = p.color; ctx.fillText(p.text, p.x, p.y - p.t * 40); }
   FX.pops = FX.pops.filter(p => p.t < p.dur); ctx.restore();
   // smoke-it-all haze / storm rain
-  if (G.md && G.md.id === 4 && !headless) { ctx.save(); ctx.globalAlpha = 0.12 + 0.05 * Math.sin(G.time * 2); ctx.fillStyle = '#c9a6ff'; ctx.fillRect(0, HUD, LW, TH); ctx.restore(); if (Math.random() < 0.3) puff(rand(40, 520), rand(300, 950), 'rgba(200,160,255,', 1); }
+  if (G.md && G.md.id === 4 && !headless && !G.acid) { ctx.save(); ctx.globalAlpha = 0.12 + 0.05 * Math.sin(G.time * 2); ctx.fillStyle = '#c9a6ff'; ctx.fillRect(0, HUD, LW, TH); ctx.restore(); if (Math.random() < 0.3) puff(rand(40, 520), rand(300, 950), 'rgba(200,160,255,', 1); }
   // character pop-in (mode start)
   for (const c of FX.chars) {
     c.t += dt; const k = c.t / c.dur, img = IMG['cut' + c.i]; if (!img) continue;
@@ -1380,13 +1762,21 @@ function drawScores(title = 'THE BLOCK — TOP 10') {
     ctx.strokeStyle = on ? LIME : '#30382b'; ctx.lineWidth = on ? 2.5 : 1.5; ctx.strokeRect(x, y, TAB_W, 32);
     ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = on ? LIME : '#8a9678'; ctx.fillText(TAB_NAMES[t], x + TAB_W / 2, y + 22);
   }
-  rows.forEach(([n, s, mine], i) => {
+  HANDLE_HITS.length = 0;
+  rows.forEach(([n, s, mine, hd], i) => {
     const y = HUD + 290 + i * 54, me = (i === INIT.newIdx && G.mode === 'scores' && br.src === 'local') || (mine === true && G.mode === 'scores' && G.lastScore);
     ctx.globalAlpha = me ? (0.6 + 0.4 * Math.sin(G.time * 8)) : 1;
     ctx.font = `26px ${FONT}`; ctx.textAlign = 'left'; ctx.fillStyle = i === 0 ? GOLD : me ? LIME : PAPER; ctx.fillText(`${i + 1}.`, 70, y);
     const face = IMG['face' + (i % 5)]; if (face) ctx.drawImage(face, 120, y - 30, 38, 38);
-    fitFont(ctx, n, 26, 190); ctx.fillText(n, 175, y); ctx.font = `26px ${FONT}`; ctx.textAlign = 'right'; ctx.fillStyle = i === 0 ? GOLD : me ? LIME : '#fff'; ctx.fillText(fmt(s), LW - 70, y);
-    if (i === 0 && tab === 0) { ctx.font = `10px ${FONT}`; ctx.fillStyle = GOLD; ctx.textAlign = 'left'; ctx.fillText('KING OF THE JUNKIES', 175, y + 16); }
+    const h = cleanHandle(hd);
+    fitFont(ctx, n, h ? 22 : 26, 150); ctx.fillText(n, 175, h ? y - 4 : y); const nw = ctx.measureText(n).width;
+    ctx.font = `26px ${FONT}`; ctx.textAlign = 'right'; ctx.fillStyle = i === 0 ? GOLD : me ? LIME : '#fff'; ctx.fillText(fmt(s), LW - 70, y);
+    if (h) {
+      const t = '@' + h; fitFont(ctx, t, 14, 165); ctx.textAlign = 'left'; ctx.fillStyle = LIME; ctx.fillText(t, 175, y + 15);
+      const tw = ctx.measureText(t).width; ctx.globalAlpha *= 0.5; ctx.fillRect(175, y + 18, tw, 1.5);
+      HANDLE_HITS.push({ x: 168, y: y - 30, w: Math.max(nw, tw) + 16, h: 52, handle: h });
+    }
+    if (i === 0 && tab === 0) { ctx.globalAlpha = me ? ctx.globalAlpha : 1; ctx.font = `10px ${FONT}`; ctx.fillStyle = GOLD; ctx.textAlign = 'right'; ctx.fillText('KING OF THE JUNKIES', LW - 70, y + 16); }
     ctx.globalAlpha = 1;
   });
   if (!rows.length) {
@@ -1399,7 +1789,7 @@ function drawScores(title = 'THE BLOCK — TOP 10') {
     const t = riv ? `NEXT RIVAL: ${riv[0]}  ${fmt(riv[1])}` : 'NOBODY ABOVE YOU. KING OF THE JUNKIES.';
     ctx.fillStyle = PAPER; fitFont(ctx, t, 15, 500); ctx.fillText(t, LW / 2, HUD + 852);
   }
-  if (G.mode === 'scores') { ctx.font = `11px ${FONT}`; ctx.fillStyle = '#5f6955'; ctx.fillText(isTouch ? 'TAP A TAB TO SWITCH BOARDS' : 'LEFT / RIGHT SWITCHES BOARDS', LW / 2, HUD + 872); }
+  if (G.mode === 'scores') { ctx.font = `11px ${FONT}`; ctx.fillStyle = '#5f6955'; const ht = (isTouch ? 'TAP A TAB TO SWITCH BOARDS' : 'LEFT / RIGHT SWITCHES BOARDS') + (HANDLE_HITS.length ? ' · TAP AN @HANDLE TO OPEN X' : ''); fitFont(ctx, ht, 11, 520); ctx.fillText(ht, LW / 2, HUD + 872); }
   ctx.font = `15px ${FONT}`; ctx.fillStyle = '#8a9678';
   if (G.mode === 'scores' && G.lastScore) { fitFont(ctx, 'THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', 15, 520); ctx.fillText('THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', LW / 2, HUD + 920); }
   ctx.fillStyle = LIME; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(G.time * 4); ctx.fillText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE TO PLAY', LW / 2, HUD + 960);
@@ -1450,6 +1840,7 @@ function tickScreens(dt) {
   G.modeT = (G.modeT || 0) + dt;
   if ((G.mode === 'title' || G.mode === 'attract') && netOn() && performance.now() - (tickScreens.k || 0) > 5000) { tickScreens.k = performance.now(); netKick(); }
   if (G.mode === 'bonus') { G.bonus.t += dt; if (G.bonus.t >= G.bonus.dur) finishBonus(); }
+  if (G.mode === 'handle' && G.modeT > 120) submitHandle(false);
   if (G.mode === 'scores' && G.modeT > 14) { G.mode = 'title'; G.modeT = 0; INIT.newIdx = -1; }
   if (G.mode === 'title' && G.modeT > 12) { G.mode = 'attract'; G.modeT = 0; }
   if (G.mode === 'attract' && G.modeT > 7) { G.mode = 'title'; G.modeT = 0; }
@@ -1463,9 +1854,10 @@ function render(dt) {
   FX.shake = Math.max(0, FX.shake - dt * 40);
   const sx = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0, sy = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0;
   ctx.save(); ctx.translate(sx, sy);
-  drawTable();
+  if (G.acid) drawAcid(dt); else { drawTable(); if (G.acidFade > 0) drawAcidFade(dt); }
   if (G.mode === 'play' || G.mode === 'bonus' || G.mode === 'paused') for (const b of G.balls) if (b.state !== 'gone') drawBall(b);
-  if (G.mode === 'play' && Math.random() < 0.25) { const c = T.bumpers[Math.floor(Math.random() * 3)]; puff(c.x, c.y - 20, 'rgba(160,255,60,', 1); }
+  if (G.acid) drawAcidTop(dt);
+  if (G.mode === 'play' && !G.acid && Math.random() < 0.25) { const c = T.bumpers[Math.floor(Math.random() * 3)]; puff(c.x, c.y - 20, 'rgba(160,255,60,', 1); }
   drawFX(dt);
   ctx.restore();
   if (FX.flash > 0) { ctx.save(); ctx.globalAlpha = FX.flash; ctx.fillStyle = FX.flashColor; ctx.globalCompositeOperation = 'lighter'; ctx.fillRect(0, HUD, LW, TH); ctx.restore(); FX.flash = Math.max(0, FX.flash - dt * 1.6); }
@@ -1476,6 +1868,7 @@ function render(dt) {
   if (G.mode === 'attract') drawScores();
   if (G.mode === 'scores') drawScores();
   if (G.mode === 'initials') drawInitials();
+  if (G.mode === 'handle') drawHandle();
   if (G.mode === 'bonus') drawBonus();
   if (G.mode === 'paused') { ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.7)'; ctx.fillRect(0, HUD, LW, TH); ctx.textAlign = 'center'; graffiti(ctx, 'PAUSED', LW / 2, HUD + 480, 70, -0.05, LIME, 1, 4, seeded(2)); ctx.font = `16px ${FONT}`; ctx.fillStyle = PAPER; ctx.fillText('THE HOOD DON\'T SLEEP — PRESS P', LW / 2, HUD + 540); ctx.restore(); }
   if (G.mode === 'loading') { ctx.fillStyle = LIME; ctx.font = `24px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('FIRING THE BURNERS…', LW / 2, LH / 2); }
@@ -1501,6 +1894,10 @@ function initialsInput(a) {
 }
 const KEYMAP = { ArrowLeft: 'left', KeyZ: 'left', ShiftLeft: 'left', ArrowRight: 'right', Slash: 'right', ShiftRight: 'right', Space: 'plunge', ArrowDown: 'plunge', Enter: 'plunge' };
 window.addEventListener('keydown', e => {
+  if (G.mode === 'handle') { // the input handles its own keys; keys landing elsewhere still work
+    if (e.key === 'Enter') { e.preventDefault(); submitHandle(true); } else if (e.key === 'Escape') { e.preventDefault(); submitHandle(false); } else if (HUI.input && document.activeElement !== HUI.input && e.key.length === 1) HUI.input.focus();
+    return;
+  }
   const k = KEYMAP[e.code];
   if (k || e.code === 'ArrowUp') e.preventDefault();
   if (e.repeat) return;
@@ -1509,7 +1906,7 @@ window.addEventListener('keydown', e => {
   if (G.mode === 'initials') {
     if (k === 'left') initialsInput('left'); else if (k === 'right') initialsInput('right');
     else if (k === 'plunge') initialsInput('ok'); else if (e.code === 'Backspace') initialsInput('back');
-    else if (/^Key[A-Z]$/.test(e.code) && e.code !== 'KeyZ' || /^Digit\d$/.test(e.code)) { const ch = e.code.slice(-1); INIT.letters[INIT.pos] = ALPHA.indexOf(ch); initialsInput('ok'); }
+    else if (/^Key[A-Z]$/.test(e.code) && e.code !== 'KeyZ' || /^Digit\d$/.test(e.code)) { e.preventDefault(); const ch = e.code.slice(-1); INIT.letters[INIT.pos] = ALPHA.indexOf(ch); initialsInput('ok'); }
     return;
   }
   if ((e.code === 'KeyP' || e.code === 'Escape') && (G.mode === 'play' || G.mode === 'paused')) { G.mode = G.mode === 'play' ? 'paused' : 'play'; keys.left = keys.right = keys.plunge = false; return; }
@@ -1533,6 +1930,8 @@ function zoneFor(x, y) {
 function onPointerDown(x, y, id) {
   Audio.init();
   if (y < 160 && x > LW - 90 && y > 120) { Audio.toggleMute(); return; }
+  if (G.mode === 'handle') { if (HUI.input) try { HUI.input.focus({ preventScroll: true }); } catch (e) {} return; }
+  { const hh = handleHit(x, y); if (hh) { pendingLink = { h: hh, id }; return; } }
   if (G.mode === 'initials') { if (y > HUD + 570 && y < HUD + 660) { if (x < 215) initialsInput('left'); else if (x < 385) initialsInput('ok'); else initialsInput('right'); } return; }
   if (G.mode === 'paused') { G.mode = 'play'; return; }
   if (G.mode === 'scores') { const t = tabHit(x, y); if (t >= 0) { if (t !== NET.tab) { NET.tab = t; G.modeT = Math.min(G.modeT, 1); Audio.S.tick(); } return; } }
@@ -1540,15 +1939,16 @@ function onPointerDown(x, y, id) {
   if (G.mode === 'play') { activeTouches.set(id, zoneFor(x, y)); refreshTouch(); }
 }
 canvas.addEventListener('touchstart', e => { e.preventDefault(); isTouch = true; for (const t of e.changedTouches) { const [x, y] = toLogical(t); onPointerDown(x, y, t.identifier); } }, { passive: false });
-const endT = e => { e.preventDefault(); for (const t of e.changedTouches) activeTouches.delete(t.identifier); refreshTouch(); };
+const endT = e => { e.preventDefault(); for (const t of e.changedTouches) { activeTouches.delete(t.identifier); if (pendingLink && pendingLink.id === t.identifier) { const [x, y] = toLogical(t), h = pendingLink.h; pendingLink = null; if (e.type === 'touchend' && handleHit(x, y) === h) openX(h); } } refreshTouch(); };
 canvas.addEventListener('touchend', endT, { passive: false }); canvas.addEventListener('touchcancel', endT, { passive: false });
 canvas.addEventListener('mousedown', e => { if (isTouch && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return; const [x, y] = toLogical(e); onPointerDown(x, y, 'mouse'); });
-window.addEventListener('mouseup', () => { activeTouches.delete('mouse'); refreshTouch(); });
-window.addEventListener('resize', resize);
+window.addEventListener('mouseup', e => { activeTouches.delete('mouse'); refreshTouch(); if (pendingLink && pendingLink.id === 'mouse') { const h = pendingLink.h; pendingLink = null; const [x, y] = toLogical(e); if (handleHit(x, y) === h) openX(h); } });
+canvas.addEventListener('mousemove', e => { const [x, y] = toLogical(e); const c = handleHit(x, y) ? 'pointer' : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c; });
+window.addEventListener('resize', () => { resize(); placeHandleUI(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.mode === 'play') G.mode = 'paused'; });
 
 // ---------------------------------------------------------------- boot + debug/test API
-buildTable();
+buildTable(); buildAcid();
 HS = loadScores(); NET.pend = loadPending().length;
 newGameState();
 loadAssets().then(() => { resize(); G.mode = 'title'; G.modeT = 0; });
@@ -1571,9 +1971,10 @@ window.HJ = {
     }
     return { gameOvers, steps };
   },
-  net: NET, boardRows, flushPending, refreshBoards, queueSubmit,
+  net: NET, boardRows, flushPending, refreshBoards, queueSubmit, submitHandle, splitName, cleanHandle, xUrl, handleHits: HANDLE_HITS, TA, ACID, AV, tryAcid, acidExit, openX,
   scores: () => HS.slice(), resetScores() { HS = DEFAULT_HS.map(e => e.slice()); saveScores(HS); },
   launch, serveBall, makeBall, startMode, startMultiball, startWizard, unstick, modeProgress,
+  beginInitials() { G.mode = 'initials'; G.modeT = 1; INIT.letters = [0, 0, 0]; INIT.pos = 0; },
   get mode() { return G.mode; }, set mode(m) { G.mode = m; },
 };
 })();
