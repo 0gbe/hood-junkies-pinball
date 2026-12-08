@@ -1370,8 +1370,8 @@ function drawScores(title = 'THE BLOCK — TOP 10') {
   // quiet online/offline indicator
   if (netCfg()) {
     const on = netOn() && NET.ok === true, txt = (on ? 'ONLINE' : netOn() && NET.ok === null && (NET.fetching || NET.sessP) ? 'CONNECTING' : 'OFFLINE') + (NET.pend ? ` · ${NET.pend} QUEUED` : '');
-    ctx.font = `11px ${FONT}`; ctx.textAlign = 'right'; ctx.fillStyle = on ? LIME_DIM : '#5f6955'; ctx.fillText(txt, LW - 70, HUD + 244);
-    const tw = ctx.measureText(txt).width; ctx.beginPath(); ctx.arc(LW - 70 - tw - 9, HUD + 240, 3, 0, 6.2832); ctx.fill();
+    ctx.font = `11px ${FONT}`; ctx.textAlign = 'right'; ctx.fillStyle = on ? LIME_DIM : '#5f6955'; ctx.fillText(txt, LW - 70, HUD + 250);
+    const tw = ctx.measureText(txt).width; ctx.beginPath(); ctx.arc(LW - 70 - tw - 9, HUD + 246, 3, 0, 6.2832); ctx.fill();
   }
   // tabs
   for (let t = 0; t < 3; t++) {
@@ -1381,7 +1381,7 @@ function drawScores(title = 'THE BLOCK — TOP 10') {
     ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = on ? LIME : '#8a9678'; ctx.fillText(TAB_NAMES[t], x + TAB_W / 2, y + 22);
   }
   rows.forEach(([n, s, mine], i) => {
-    const y = HUD + 274 + i * 56, me = (i === INIT.newIdx && G.mode === 'scores' && br.src === 'local') || (mine === true && G.mode === 'scores' && G.lastScore);
+    const y = HUD + 290 + i * 54, me = (i === INIT.newIdx && G.mode === 'scores' && br.src === 'local') || (mine === true && G.mode === 'scores' && G.lastScore);
     ctx.globalAlpha = me ? (0.6 + 0.4 * Math.sin(G.time * 8)) : 1;
     ctx.font = `26px ${FONT}`; ctx.textAlign = 'left'; ctx.fillStyle = i === 0 ? GOLD : me ? LIME : PAPER; ctx.fillText(`${i + 1}.`, 70, y);
     const face = IMG['face' + (i % 5)]; if (face) ctx.drawImage(face, 120, y - 30, 38, 38);
