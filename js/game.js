@@ -612,22 +612,148 @@ function loadScores() {
   return DEFAULT_HS.map(e => e.slice());
 }
 function saveScores(list) { try { localStorage.setItem(HS_KEY, JSON.stringify(list.slice(0, 10))); } catch (e) {} }
+const NAME_BAD = /[^A-Z0-9$!\-_ ]/g;
+function cleanName(s, max) { return String(s == null ? '' : s).toUpperCase().replace(NAME_BAD, '').trim().slice(0, max || 3); }
 let HS = DEFAULT_HS.map(e => e.slice());
-function qualifies(score) { return score > 0 && (HS.length < 10 || score > HS[HS.length - 1][1]); }
+function qualifies(score) { return score > 0 && (HS.length < 10 || score > HS[HS.length - 1][1] || qualifiesOnline(score)); }
+// ---------------------------------------------------------------- online high scores (LootLocker guest leaderboards)
+// Everything here is async, time-limited and failure-tolerant: the game never waits on the network.
+// Without js/config.js (or offline, or on file://) the game just uses the localStorage list above.
+const PEND_KEY = 'hoodjunkies_pinball_pending_v1', PID_KEY = 'hoodjunkies_pinball_pid_v1';
+const BOARD_KEYS = ['alltime', 'weekly', 'daily'], TAB_NAMES = ['ALL TIME', 'WEEK', 'TODAY'];
+const NET = { sess: null, sessP: null, ok: null, fetching: false, boards: {}, tab: 0, lastFetch: 0, flushing: false, retryT: null, retryN: 0, lastName: null, pend: 0, pidMem: null, submitted: 0 };
+function netCfg() { const c = window.HJ_CONFIG; return c && c.lootlockerDomain && c.gameKey && c.boards ? c : null; }
+function netOn() { return !headless && !!netCfg() && /^https?:$/.test(location.protocol) && !/[?&]nonet\b/.test(location.search); }
+function netBase() { return netCfg().lootlockerDomain.replace(/\/*$/, '/'); }
+function netMs() { return (netCfg() && netCfg().timeoutMs) || 8000; }
+function rndHex(n) { let o = ''; try { const a = new Uint8Array(n); crypto.getRandomValues(a); for (const v of a) o += (v & 255).toString(16).padStart(2, '0'); } catch (e) { while (o.length < n * 2) o += Math.floor(Math.random() * 16).toString(16); } return o; }
+function getPid() {
+  try { let p = localStorage.getItem(PID_KEY); if (!p || !/^[A-Za-z0-9_-]{8,64}$/.test(p)) { p = 'hj-' + rndHex(12); localStorage.setItem(PID_KEY, p); } return p; }
+  catch (e) { return NET.pidMem || (NET.pidMem = 'hj-' + rndHex(12)); }
+}
+function loadPending() { try { const q = JSON.parse(localStorage.getItem(PEND_KEY)); if (Array.isArray(q)) return q.filter(e => e && typeof e.score === 'number' && typeof e.name === 'string' && Array.isArray(e.boards)); } catch (e) {} return []; }
+function savePending(q) { NET.pend = q.length; try { localStorage.setItem(PEND_KEY, JSON.stringify(q.slice(0, 20))); } catch (e) {} }
+// fetch with a hard timeout; resolves {status, ok, json}, rejects on network error/timeout
+function lootFetch(url, opts, ms) {
+  return new Promise((resolve, reject) => {
+    let done = false; const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const to = setTimeout(() => { if (done) return; done = true; try { if (ctl) ctl.abort(); } catch (e) {} reject(Object.assign(new Error('timeout'), { timeout: true })); }, ms);
+    fetch(url, Object.assign({}, opts, ctl ? { signal: ctl.signal } : {}))
+      .then(r => r.text().then(t => { let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {} return { status: r.status, ok: r.ok, json: j }; }))
+      .then(res => { if (done) return; done = true; clearTimeout(to); resolve(res); })
+      .catch(err => { if (done) return; done = true; clearTimeout(to); reject(err); });
+  });
+}
+function netSession(force) {
+  if (!force && NET.sess) return Promise.resolve(NET.sess);
+  if (NET.sessP) return NET.sessP;
+  const c = netCfg();
+  NET.sessP = lootFetch(netBase() + 'game/v2/session/guest', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ game_key: c.gameKey, game_version: c.gameVersion || '1.0', player_identifier: getPid() }) }, netMs())
+    .then(r => {
+      if (!r.ok || !r.json || !r.json.session_token) throw Object.assign(new Error('session ' + r.status), { status: r.status });
+      NET.sess = { token: r.json.session_token, pid: String(r.json.player_id) }; NET.lastName = typeof r.json.player_name === 'string' ? r.json.player_name : null;
+      return NET.sess;
+    })
+    .then(v => { NET.sessP = null; return v; }, e => { NET.sessP = null; throw e; });
+  return NET.sessP;
+}
+// authenticated call; refreshes the session once on 401/403 and retries
+function netApi(method, path, body, retried) {
+  let used = null;
+  return netSession(false).then(s => { used = s.token; return lootFetch(netBase() + path, { method, headers: { 'Content-Type': 'application/json', 'x-session-token': s.token }, body: body ? JSON.stringify(body) : undefined }, netMs()); })
+    .then(r => {
+      if ((r.status === 401 || r.status === 403) && !retried) { if (NET.sess && NET.sess.token === used) NET.sess = null; return netSession(false).then(() => netApi(method, path, body, true)); }
+      if (!r.ok) { if (r.status >= 500 || r.status === 401 || r.status === 403 || r.status === 429) NET.ok = false; throw Object.assign(new Error('http ' + r.status), { status: r.status }); }
+      NET.ok = true; return r.json;
+    }, e => { NET.ok = false; throw e; });
+}
+function permanentErr(e) { const s = e && e.status; return s >= 400 && s < 500 && s !== 401 && s !== 403 && s !== 429 && s !== 408; }
+function normItems(j) {
+  const a = j && Array.isArray(j.items) ? j.items : [], pid = NET.sess ? NET.sess.pid : null, out = [];
+  for (const it of a) {
+    const sc = Number(it && it.score); if (!isFinite(sc) || sc < 0) continue;
+    const pl = it.player || {}, nm = cleanName(typeof it.metadata === 'string' && it.metadata.trim() ? it.metadata : pl.name, 10) || '???';
+    out.push([nm, Math.floor(sc), pid != null && (String(it.member_id) === pid || String(pl.id) === pid)]);
+  }
+  return out.sort((x, y) => y[1] - x[1]).slice(0, 10);
+}
+function refreshBoards(force) {
+  if (!netOn()) return;
+  const now = Date.now(), c = netCfg();
+  if (NET.fetching || now - NET.lastFetch < (force ? 4000 : 60000)) return;
+  NET.fetching = true; NET.lastFetch = now;
+  Promise.all(BOARD_KEYS.map(b => netApi('GET', 'game/leaderboards/' + c.boards[b].key + '/list?count=10').then(j => [b, normItems(j)])))
+    .then(rs => { for (const [b, rows] of rs) NET.boards[b] = { t: Date.now(), rows }; NET.fetching = false; }, () => { NET.fetching = false; });
+}
+function scheduleRetry() {
+  clearTimeout(NET.retryT); NET.retryN = Math.min(NET.retryN + 1, 5);
+  NET.retryT = setTimeout(() => { NET.retryT = null; flushPending(); }, Math.min(300000, 10000 * Math.pow(2, NET.retryN)));
+}
+function queueSubmit(name, score) {
+  if (!netOn() || !(score > 0)) return;
+  const q = loadPending(); q.push({ name, score, ts: Date.now(), boards: BOARD_KEYS.slice(), tries: 0 }); savePending(q.slice(-20));
+  NET.retryN = 0; flushPending();
+}
+function flushPending() {
+  if (!netOn() || NET.flushing) return Promise.resolve();
+  const q = loadPending(); NET.pend = q.length; if (!q.length) return Promise.resolve();
+  const c = netCfg(); NET.flushing = true; clearTimeout(NET.retryT); NET.retryT = null;
+  const step = () => {
+    const e = q[0]; if (!e) return Promise.resolve();
+    const setName = NET.lastName === e.name ? Promise.resolve() : netApi('PATCH', 'game/player/name', { name: e.name }).then(() => { NET.lastName = e.name; }, err => { if (!permanentErr(err)) throw err; });
+    return setName.then(() => {
+      const next = () => {
+        const b = e.boards[0]; if (!b) return Promise.resolve();
+        return netApi('POST', 'game/leaderboards/' + c.boards[b].key + '/submit', { score: e.score, member_id: NET.sess.pid, metadata: e.name })
+          .then(() => { e.boards.shift(); savePending(q); return next(); }, err => { if (permanentErr(err)) { e.boards.shift(); savePending(q); return next(); } throw err; });
+      };
+      return next();
+    }).then(() => { q.shift(); NET.submitted++; savePending(q); return step(); });
+  };
+  return step().then(() => { NET.flushing = false; NET.retryN = 0; refreshBoards(true); setTimeout(() => refreshBoards(true), 4500); /* board reads lag submits by a few seconds */ }, () => {
+    NET.flushing = false; if (q[0] && ++q[0].tries > 40) q.shift(); savePending(q); scheduleRetry();
+  });
+}
+function netKick() { if (!netOn()) return; if (!NET.retryT) flushPending(); refreshBoards(false); }
+window.addEventListener('online', () => { NET.retryN = 0; NET.lastFetch = 0; if (netOn()) { flushPending(); refreshBoards(true); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && netOn() && NET.pend) flushPending(); });
+function weekStartUTC() { const d = new Date(); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * 864e5; }
+function dayStartUTC() { const d = new Date(); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
+// rows for a tab: online list when reachable, otherwise this device's saved scores
+function boardRows(tab) {
+  const b = BOARD_KEYS[tab];
+  if (netOn() && NET.ok !== false) {
+    if (NET.boards[b]) return { src: 'online', rows: NET.boards[b].rows };
+    if (NET.fetching || NET.sessP) return { src: 'loading', rows: [] };
+  }
+  if (tab === 0) return { src: 'local', rows: HS };
+  const from = tab === 1 ? weekStartUTC() : dayStartUTC();
+  return { src: 'local', rows: HS.filter(e => e[2] >= from) };
+}
+function qualifiesOnline(score) {
+  if (!netOn() || NET.ok === false) return false;
+  return BOARD_KEYS.some(b => { const r = NET.boards[b] && NET.boards[b].rows; return r && (r.length < 10 || score > r[r.length - 1][1]); });
+}
+function bestScore() { const a = NET.boards.alltime; return netOn() && NET.ok !== false && a && a.rows.length ? a.rows[0][1] : (HS[0] ? HS[0][1] : 0); }
+function switchTab(d) { NET.tab = (NET.tab + d + 3) % 3; G.modeT = Math.min(G.modeT, 1); Audio.S.tick(); }
+const TAB_X = 65, TAB_W = 150, TAB_GAP = 10;
+function tabHit(x, y) { if (y < HUD + 180 || y > HUD + 232 || x < TAB_X - 6 || x > TAB_X + 3 * TAB_W + 2 * TAB_GAP + 6) return -1; return Math.max(0, Math.min(2, Math.floor((x - TAB_X + TAB_GAP / 2) / (TAB_W + TAB_GAP)))); }
 const INIT = { letters: [0, 0, 0], pos: 0, newIdx: -1 };
 const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$!-_ ';
 function commitInitials() {
-  const name = INIT.letters.map(i => ALPHA[i]).join('').trim() || 'JNK';
-  HS.push([name, Math.floor(G.score)]); HS.sort((a, b) => b[1] - a[1]); HS = HS.slice(0, 10);
-  INIT.newIdx = HS.findIndex(e => e[0] === name && e[1] === Math.floor(G.score));
+  const name = cleanName(INIT.letters.map(i => ALPHA[i]).join('')) || 'JNK', sc = Math.floor(G.score);
+  HS.push([name, sc, Date.now()]); HS.sort((a, b) => b[1] - a[1]); HS = HS.slice(0, 10);
+  INIT.newIdx = HS.findIndex(e => e[0] === name && e[1] === sc);
   saveScores(HS); G.stats.saved++;
+  queueSubmit(name, sc);
   goScores();
 }
-function goScores() { G.mode = 'scores'; G.modeT = 0; Audio.stopMusic(); }
+function goScores() { G.mode = 'scores'; G.modeT = 0; NET.tab = 0; Audio.stopMusic(); refreshBoards(true); }
 
 // ---------------------------------------------------------------- game flow
 function startGame() {
-  Audio.init(); Audio.S.start(); Audio.startMusic();
+  Audio.init(); Audio.S.start(); Audio.startMusic(); netKick();
   newGameState(); G.mode = 'play'; G.modeT = 0; G.stats.games++;
   FX.callouts = []; FX.pops = [];
   startBall(true);
@@ -1200,7 +1326,7 @@ function drawHUD() {
   } else {
     ctx.font = `26px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.fillText('HOOD JUNKIES', X + Wd / 2, 58);
     { const t2 = G.mode === 'initials' ? 'PUT YOUR NAME ON THE BLOCK' : 'THE TRAP IS OPEN'; fitFont(ctx, t2, 15, Wd - 20); ctx.fillStyle = PAPER; ctx.fillText(t2, X + Wd / 2, 88); }
-    ctx.font = `12px ${FONT}`; ctx.fillStyle = '#8a9678'; ctx.fillText(G.lastScore ? `LAST SCORE ${fmt(G.lastScore)}` : `HIGH SCORE ${fmt(HS[0] ? HS[0][1] : 0)}`, X + Wd / 2, 118);
+    ctx.font = `12px ${FONT}`; ctx.fillStyle = '#8a9678'; ctx.fillText(G.lastScore ? `LAST SCORE ${fmt(G.lastScore)}` : `HIGH SCORE ${fmt(bestScore())}`, X + Wd / 2, 118);
   }
   ctx.restore();
   ctx.drawImage(dotLayer, 0, 0, LW, HUD);
@@ -1236,20 +1362,45 @@ function drawTitle() {
   ctx.restore();
 }
 function drawScores(title = 'THE BLOCK — TOP 10') {
+  const attract = G.mode === 'attract', tab = attract ? Math.floor(G.modeT / 2.3) % 3 : NET.tab, br = boardRows(tab), rows = br.rows;
   ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.72)'; ctx.fillRect(0, HUD, LW, TH);
   panel(HUD + 120, 760);
   if (IMG.logo) { const w = 110, h = w * IMG.logo.height / IMG.logo.width; ctx.drawImage(IMG.logo, LW / 2 - w / 2, HUD + 10, w, h * 0.68 > 110 ? 150 : h); }
   ctx.textAlign = 'center'; graffiti(ctx, title, LW / 2, HUD + 170, 34, -0.03, LIME, 1, 4, seeded(9), 500);
-  HS.forEach(([n, s], i) => {
-    const y = HUD + 250 + i * 58, me = i === INIT.newIdx && G.mode === 'scores';
+  // quiet online/offline indicator
+  if (netCfg()) {
+    const on = netOn() && NET.ok === true, txt = (on ? 'ONLINE' : netOn() && NET.ok === null && (NET.fetching || NET.sessP) ? 'CONNECTING' : 'OFFLINE') + (NET.pend ? ` · ${NET.pend} QUEUED` : '');
+    ctx.font = `11px ${FONT}`; ctx.textAlign = 'right'; ctx.fillStyle = on ? LIME_DIM : '#5f6955'; ctx.fillText(txt, LW - 70, HUD + 244);
+    const tw = ctx.measureText(txt).width; ctx.beginPath(); ctx.arc(LW - 70 - tw - 9, HUD + 240, 3, 0, 6.2832); ctx.fill();
+  }
+  // tabs
+  for (let t = 0; t < 3; t++) {
+    const x = TAB_X + t * (TAB_W + TAB_GAP), y = HUD + 190, on = t === tab;
+    ctx.fillStyle = on ? 'rgba(204,255,0,0.15)' : 'rgba(255,255,255,0.04)'; ctx.fillRect(x, y, TAB_W, 32);
+    ctx.strokeStyle = on ? LIME : '#30382b'; ctx.lineWidth = on ? 2.5 : 1.5; ctx.strokeRect(x, y, TAB_W, 32);
+    ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = on ? LIME : '#8a9678'; ctx.fillText(TAB_NAMES[t], x + TAB_W / 2, y + 22);
+  }
+  rows.forEach(([n, s, mine], i) => {
+    const y = HUD + 274 + i * 56, me = (i === INIT.newIdx && G.mode === 'scores' && br.src === 'local') || (mine === true && G.mode === 'scores' && G.lastScore);
     ctx.globalAlpha = me ? (0.6 + 0.4 * Math.sin(G.time * 8)) : 1;
     ctx.font = `26px ${FONT}`; ctx.textAlign = 'left'; ctx.fillStyle = i === 0 ? GOLD : me ? LIME : PAPER; ctx.fillText(`${i + 1}.`, 70, y);
     const face = IMG['face' + (i % 5)]; if (face) ctx.drawImage(face, 120, y - 30, 38, 38);
-    ctx.fillText(n, 175, y); ctx.textAlign = 'right'; ctx.fillStyle = i === 0 ? GOLD : me ? LIME : '#fff'; ctx.fillText(fmt(s), LW - 70, y);
-    if (i === 0) { ctx.font = `10px ${FONT}`; ctx.fillStyle = GOLD; ctx.textAlign = 'left'; ctx.fillText('KING OF THE JUNKIES', 175, y + 16); }
+    fitFont(ctx, n, 26, 190); ctx.fillText(n, 175, y); ctx.font = `26px ${FONT}`; ctx.textAlign = 'right'; ctx.fillStyle = i === 0 ? GOLD : me ? LIME : '#fff'; ctx.fillText(fmt(s), LW - 70, y);
+    if (i === 0 && tab === 0) { ctx.font = `10px ${FONT}`; ctx.fillStyle = GOLD; ctx.textAlign = 'left'; ctx.fillText('KING OF THE JUNKIES', 175, y + 16); }
     ctx.globalAlpha = 1;
   });
+  if (!rows.length) {
+    const msg = br.src === 'loading' ? 'LOADING THE BLOCK…' : br.src === 'online' ? 'NO SCORES YET. BE THE FIRST.' : tab === 1 ? 'NO SCORES THIS WEEK YET' : 'NO SCORES TODAY YET';
+    ctx.textAlign = 'center'; ctx.fillStyle = '#8a9678'; fitFont(ctx, msg, 20, 480); ctx.fillText(msg, LW / 2, HUD + 480);
+  }
   ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#8a9678';
+  if (G.mode === 'scores' && G.lastScore && rows.length) {
+    let riv = null; for (let i = rows.length - 1; i >= 0; i--) if (rows[i][1] > G.lastScore) { riv = rows[i]; break; }
+    const t = riv ? `NEXT RIVAL: ${riv[0]}  ${fmt(riv[1])}` : 'NOBODY ABOVE YOU. KING OF THE JUNKIES.';
+    ctx.fillStyle = PAPER; fitFont(ctx, t, 15, 500); ctx.fillText(t, LW / 2, HUD + 852);
+  }
+  if (G.mode === 'scores') { ctx.font = `11px ${FONT}`; ctx.fillStyle = '#5f6955'; ctx.fillText(isTouch ? 'TAP A TAB TO SWITCH BOARDS' : 'LEFT / RIGHT SWITCHES BOARDS', LW / 2, HUD + 872); }
+  ctx.font = `15px ${FONT}`; ctx.fillStyle = '#8a9678';
   if (G.mode === 'scores' && G.lastScore) { fitFont(ctx, 'THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', 15, 520); ctx.fillText('THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', LW / 2, HUD + 920); }
   ctx.fillStyle = LIME; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(G.time * 4); ctx.fillText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE TO PLAY', LW / 2, HUD + 960);
   ctx.restore();
@@ -1297,6 +1448,7 @@ function frame(ts) {
 }
 function tickScreens(dt) {
   G.modeT = (G.modeT || 0) + dt;
+  if ((G.mode === 'title' || G.mode === 'attract') && netOn() && performance.now() - (tickScreens.k || 0) > 5000) { tickScreens.k = performance.now(); netKick(); }
   if (G.mode === 'bonus') { G.bonus.t += dt; if (G.bonus.t >= G.bonus.dur) finishBonus(); }
   if (G.mode === 'scores' && G.modeT > 14) { G.mode = 'title'; G.modeT = 0; INIT.newIdx = -1; }
   if (G.mode === 'title' && G.modeT > 12) { G.mode = 'attract'; G.modeT = 0; }
@@ -1361,6 +1513,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   if ((e.code === 'KeyP' || e.code === 'Escape') && (G.mode === 'play' || G.mode === 'paused')) { G.mode = G.mode === 'play' ? 'paused' : 'play'; keys.left = keys.right = keys.plunge = false; return; }
+  if (G.mode === 'scores' && (k === 'left' || k === 'right')) { switchTab(k === 'left' ? -1 : 1); return; }
   if (k === 'plunge' && anyStart()) return;
   if (k) keys[k] = true;
 });
@@ -1382,6 +1535,7 @@ function onPointerDown(x, y, id) {
   if (y < 160 && x > LW - 90 && y > 120) { Audio.toggleMute(); return; }
   if (G.mode === 'initials') { if (y > HUD + 570 && y < HUD + 660) { if (x < 215) initialsInput('left'); else if (x < 385) initialsInput('ok'); else initialsInput('right'); } return; }
   if (G.mode === 'paused') { G.mode = 'play'; return; }
+  if (G.mode === 'scores') { const t = tabHit(x, y); if (t >= 0) { if (t !== NET.tab) { NET.tab = t; G.modeT = Math.min(G.modeT, 1); Audio.S.tick(); } return; } }
   if (anyStart()) return;
   if (G.mode === 'play') { activeTouches.set(id, zoneFor(x, y)); refreshTouch(); }
 }
@@ -1395,7 +1549,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && G.m
 
 // ---------------------------------------------------------------- boot + debug/test API
 buildTable();
-HS = loadScores();
+HS = loadScores(); NET.pend = loadPending().length;
 newGameState();
 loadAssets().then(() => { resize(); G.mode = 'title'; G.modeT = 0; });
 requestAnimationFrame(frame);
@@ -1417,6 +1571,7 @@ window.HJ = {
     }
     return { gameOvers, steps };
   },
+  net: NET, boardRows, flushPending, refreshBoards, queueSubmit,
   scores: () => HS.slice(), resetScores() { HS = DEFAULT_HS.map(e => e.slice()); saveScores(HS); },
   launch, serveBall, makeBall, startMode, startMultiball, startWizard, unstick, modeProgress,
   get mode() { return G.mode; }, set mode(m) { G.mode = m; },
