@@ -1127,7 +1127,7 @@ function drawHandle() {
 const HANDLE_HITS = []; let pendingLink = null;
 function handleHit(x, y) { if (G.mode !== 'scores' && G.mode !== 'attract') return null; for (const r of HANDLE_HITS) if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.handle; return null; }
 function openX(h) { const u = xUrl(h); if (!u) return; try { window.open(u, '_blank', 'noopener,noreferrer'); } catch (e) {} }
-function goScores() { G.mode = 'scores'; G.modeT = 0; NET.tab = 0; Audio.stopMusic(); refreshBoards(true); }
+function goScores() { G.menuBoard = false; G.mode = 'scores'; G.modeT = 0; NET.tab = 0; Audio.stopMusic(); refreshBoards(true); }
 
 // ---------------------------------------------------------------- game flow
 function startGame() {
@@ -1721,7 +1721,7 @@ function drawTitle() {
   const t = G.time;
   // character lineup
   const order = [0, 1, 2, 3, 4], s = 210;
-  order.forEach((i, k) => { const img = IMG['cut' + i]; if (!img) return; const x = 20 + k * 100 - 50, y = HUD + 560 + Math.sin(t * 2 + k) * 6 + (k % 2) * 30;
+  order.forEach((i, k) => { const img = IMG['cut' + i]; if (!img) return; const x = 20 + k * 100 - 50, y = HUD + 560 + TITLE_SHIFT.lineup + Math.sin(t * 2 + k) * 6 + (k % 2) * 30;
     ctx.save(); if (!headless) { ctx.shadowColor = CHARS[i].color; ctx.shadowBlur = 24; } ctx.drawImage(img, x, y, s, s); ctx.restore(); });
   if (IMG.wordmark) { const w = 520, h = w * IMG.wordmark.height / IMG.wordmark.width; ctx.save(); ctx.translate(LW / 2, HUD + 200); ctx.rotate(-0.04 + Math.sin(t * 1.3) * 0.01); ctx.drawImage(IMG.wordmark, -w / 2, -h / 2, w, h); ctx.restore(); }
   ctx.textAlign = 'center';
@@ -1731,18 +1731,37 @@ function drawTitle() {
   // prompt
   { const pr = isTouch ? 'TAP TO ENTER THE TRAP' : 'PRESS SPACE TO ENTER THE TRAP'; fitFont(ctx, pr, 28, 540); } ctx.fillStyle = LIME; ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 4);
   if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 16; }
-  ctx.fillText(isTouch ? 'TAP TO ENTER THE TRAP' : 'PRESS SPACE TO ENTER THE TRAP', LW / 2, HUD + 500); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+  ctx.fillText(isTouch ? 'TAP TO ENTER THE TRAP' : 'PRESS SPACE TO ENTER THE TRAP', LW / 2, HUD + TITLE_SHIFT.prompt); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
   // controls
-  ctx.fillStyle = 'rgba(5,6,5,0.85)'; ctx.fillRect(30, HUD + 800, LW - 60, 160); ctx.strokeStyle = '#30382b'; ctx.strokeRect(30, HUD + 800, LW - 60, 160);
-  ctx.font = `14px ${FONT}`; ctx.fillStyle = LIME; ctx.fillText('HOW TO RUN THE BLOCK', LW / 2, HUD + 826);
+  ctx.fillStyle = 'rgba(5,6,5,0.85)'; ctx.fillRect(30, HUD + 800 + TITLE_SHIFT.box, LW - 60, 160); ctx.strokeStyle = '#30382b'; ctx.strokeRect(30, HUD + 800 + TITLE_SHIFT.box, LW - 60, 160);
+  ctx.font = `14px ${FONT}`; ctx.fillStyle = LIME; ctx.fillText('HOW TO RUN THE BLOCK', LW / 2, HUD + 826 + TITLE_SHIFT.box);
   ctx.font = `13px ${BODY}`; ctx.fillStyle = PAPER;
   [isTouch ? 'Tap left / right half = flippers · hold shooter lane = launch' : '← / Z  left flipper  ·  → / "/"  right flipper  ·  hold SPACE / ↓ to launch',
    'Hit stoves & grab $JROK rocks to level up: CCFF00 Power → Rasta → Overdrive',
    'J-R-O-K lights lock (Trap or ramps) · 2 locks = JUNKIES ASSEMBLE multiball',
    'PUNCH IN x3 lights a Junkie mode at THE TRAP · H-O-O-D lanes load Pipes',
-   'P pause · M mute · draining resets level & aura (just like pulling out)'].forEach((l, i) => { fitFont(ctx, l, 13, 520, BODY); ctx.fillText(l, LW / 2, HUD + 852 + i * 21); });
+   'P pause · M mute · draining resets level & aura (just like pulling out)'].forEach((l, i) => { fitFont(ctx, l, 13, 520, BODY); ctx.fillText(l, LW / 2, HUD + 852 + TITLE_SHIFT.box + i * 21); });
+  // HIGH SCORES button (drawn last so it sits above the lineup glows)
+  drawMenuBtn(MENU_HS_BTN, 'HIGH SCORES', true);
+  if (!isTouch) { ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#8a9678'; ctx.fillText('OR PRESS H', LW / 2, MENU_HS_BTN.y + MENU_HS_BTN.h + 16); }
   ctx.restore();
 }
+// title-screen layout offsets (logical px) that make room for the HIGH SCORES button
+const TITLE_SHIFT = { prompt: 474, lineup: 26, box: 8 };
+// menu buttons: HIGH SCORES on the title screen, BACK on the board opened from the menu
+const MENU_HS_BTN = { x: 150, y: HUD + 512, w: 300, h: 60 };
+const MENU_BACK_BTN = { x: 170, y: HUD + 890, w: 260, h: 58 };
+function inRect(r, x, y) { const p = 6; return x >= r.x - p && x <= r.x + r.w + p && y >= r.y - p && y <= r.y + r.h + p; }
+function drawMenuBtn(r, label, primary) {
+  ctx.save();
+  ctx.fillStyle = primary ? 'rgba(204,255,0,0.14)' : '#050605'; ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = LIME; ctx.lineWidth = 3; if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 12; }
+  ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.shadowBlur = 0;
+  ctx.font = `30px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 11);
+  ctx.restore();
+}
+function openMenuScores() { G.menuBoard = true; G.mode = 'scores'; G.modeT = 0; NET.tab = 0; INIT.newIdx = -1; Audio.S.tick(); if (netOn()) { flushPending(); NET.lastFetch = 0; refreshBoards(true); } }
+function closeMenuScores() { G.menuBoard = false; G.mode = 'title'; G.modeT = 0; INIT.newIdx = -1; Audio.S.tick(); }
 function drawScores(title = 'THE BLOCK — TOP 10') {
   const attract = G.mode === 'attract', tab = attract ? Math.floor(G.modeT / 2.3) % 3 : NET.tab, br = boardRows(tab), rows = br.rows;
   ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.72)'; ctx.fillRect(0, HUD, LW, TH);
@@ -1792,7 +1811,10 @@ function drawScores(title = 'THE BLOCK — TOP 10') {
   if (G.mode === 'scores') { ctx.font = `11px ${FONT}`; ctx.fillStyle = '#5f6955'; const ht = (isTouch ? 'TAP A TAB TO SWITCH BOARDS' : 'LEFT / RIGHT SWITCHES BOARDS') + (HANDLE_HITS.length ? ' · TAP AN @HANDLE TO OPEN X' : ''); fitFont(ctx, ht, 11, 520); ctx.fillText(ht, LW / 2, HUD + 872); }
   ctx.font = `15px ${FONT}`; ctx.fillStyle = '#8a9678';
   if (G.mode === 'scores' && G.lastScore) { fitFont(ctx, 'THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', 15, 520); ctx.fillText('THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', LW / 2, HUD + 920); }
-  ctx.fillStyle = LIME; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(G.time * 4); ctx.fillText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE TO PLAY', LW / 2, HUD + 960);
+  if (G.mode === 'scores' && G.menuBoard) {
+    drawMenuBtn(MENU_BACK_BTN, '◀ BACK', false);
+    ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#5f6955'; ctx.fillText(isTouch ? 'BACK TO THE MAIN MENU' : 'ESC / BACKSPACE = BACK TO THE MAIN MENU', LW / 2, MENU_BACK_BTN.y + MENU_BACK_BTN.h + 18);
+  } else { ctx.fillStyle = LIME; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(G.time * 4); ctx.fillText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE TO PLAY', LW / 2, HUD + 960); }
   ctx.restore();
 }
 function drawInitials() {
@@ -1838,10 +1860,10 @@ function frame(ts) {
 }
 function tickScreens(dt) {
   G.modeT = (G.modeT || 0) + dt;
-  if ((G.mode === 'title' || G.mode === 'attract') && netOn() && performance.now() - (tickScreens.k || 0) > 5000) { tickScreens.k = performance.now(); netKick(); }
+  if ((G.mode === 'title' || G.mode === 'attract' || G.mode === 'scores') && netOn() && performance.now() - (tickScreens.k || 0) > 5000) { tickScreens.k = performance.now(); netKick(); }
   if (G.mode === 'bonus') { G.bonus.t += dt; if (G.bonus.t >= G.bonus.dur) finishBonus(); }
   if (G.mode === 'handle' && G.modeT > 120) submitHandle(false);
-  if (G.mode === 'scores' && G.modeT > 14) { G.mode = 'title'; G.modeT = 0; INIT.newIdx = -1; }
+  if (G.mode === 'scores' && !G.menuBoard && G.modeT > 14) { G.mode = 'title'; G.modeT = 0; INIT.newIdx = -1; }
   if (G.mode === 'title' && G.modeT > 12) { G.mode = 'attract'; G.modeT = 0; }
   if (G.mode === 'attract' && G.modeT > 7) { G.mode = 'title'; G.modeT = 0; }
 }
@@ -1881,7 +1903,7 @@ const touch = { left: false, right: false, plunge: false };
 let isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 function anyStart() {
   Audio.init();
-  if (G.mode === 'title' || G.mode === 'attract' || (G.mode === 'scores' && G.modeT > 0.8)) { INIT.newIdx = -1; startGame(); return true; }
+  if (G.mode === 'title' || G.mode === 'attract' || (G.mode === 'scores' && !G.menuBoard && G.modeT > 0.8)) { INIT.newIdx = -1; startGame(); return true; }
   return false;
 }
 function initialsInput(a) {
@@ -1909,6 +1931,8 @@ window.addEventListener('keydown', e => {
     else if (/^Key[A-Z]$/.test(e.code) && e.code !== 'KeyZ' || /^Digit\d$/.test(e.code)) { e.preventDefault(); const ch = e.code.slice(-1); INIT.letters[INIT.pos] = ALPHA.indexOf(ch); initialsInput('ok'); }
     return;
   }
+  if (e.code === 'KeyH' && (G.mode === 'title' || G.mode === 'attract')) { openMenuScores(); return; }
+  if (G.mode === 'scores' && G.menuBoard && (e.code === 'Escape' || e.code === 'Backspace')) { e.preventDefault(); closeMenuScores(); return; }
   if ((e.code === 'KeyP' || e.code === 'Escape') && (G.mode === 'play' || G.mode === 'paused')) { G.mode = G.mode === 'play' ? 'paused' : 'play'; keys.left = keys.right = keys.plunge = false; return; }
   if (G.mode === 'scores' && (k === 'left' || k === 'right')) { switchTab(k === 'left' ? -1 : 1); return; }
   if (k === 'plunge' && anyStart()) return;
@@ -1934,6 +1958,8 @@ function onPointerDown(x, y, id) {
   { const hh = handleHit(x, y); if (hh) { pendingLink = { h: hh, id }; return; } }
   if (G.mode === 'initials') { if (y > HUD + 570 && y < HUD + 660) { if (x < 215) initialsInput('left'); else if (x < 385) initialsInput('ok'); else initialsInput('right'); } return; }
   if (G.mode === 'paused') { G.mode = 'play'; return; }
+  if (G.mode === 'title' && inRect(MENU_HS_BTN, x, y)) { openMenuScores(); return; }
+  if (G.mode === 'scores' && G.menuBoard && inRect(MENU_BACK_BTN, x, y)) { closeMenuScores(); return; }
   if (G.mode === 'scores') { const t = tabHit(x, y); if (t >= 0) { if (t !== NET.tab) { NET.tab = t; G.modeT = Math.min(G.modeT, 1); Audio.S.tick(); } return; } }
   if (anyStart()) return;
   if (G.mode === 'play') { activeTouches.set(id, zoneFor(x, y)); refreshTouch(); }
@@ -1943,7 +1969,7 @@ const endT = e => { e.preventDefault(); for (const t of e.changedTouches) { acti
 canvas.addEventListener('touchend', endT, { passive: false }); canvas.addEventListener('touchcancel', endT, { passive: false });
 canvas.addEventListener('mousedown', e => { if (isTouch && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return; const [x, y] = toLogical(e); onPointerDown(x, y, 'mouse'); });
 window.addEventListener('mouseup', e => { activeTouches.delete('mouse'); refreshTouch(); if (pendingLink && pendingLink.id === 'mouse') { const h = pendingLink.h; pendingLink = null; const [x, y] = toLogical(e); if (handleHit(x, y) === h) openX(h); } });
-canvas.addEventListener('mousemove', e => { const [x, y] = toLogical(e); const c = handleHit(x, y) ? 'pointer' : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c; });
+canvas.addEventListener('mousemove', e => { const [x, y] = toLogical(e); const c = handleHit(x, y) || (G.mode === 'title' && inRect(MENU_HS_BTN, x, y)) || (G.mode === 'scores' && G.menuBoard && inRect(MENU_BACK_BTN, x, y)) ? 'pointer' : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c; });
 window.addEventListener('resize', () => { resize(); placeHandleUI(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.mode === 'play') G.mode = 'paused'; });
 
@@ -1974,6 +2000,7 @@ window.HJ = {
   net: NET, boardRows, flushPending, refreshBoards, queueSubmit, submitHandle, splitName, cleanHandle, xUrl, handleHits: HANDLE_HITS, TA, ACID, AV, tryAcid, acidExit, openX,
   scores: () => HS.slice(), resetScores() { HS = DEFAULT_HS.map(e => e.slice()); saveScores(HS); },
   launch, serveBall, makeBall, startMode, startMultiball, startWizard, unstick, modeProgress,
+  openMenuScores, closeMenuScores, menuButtons: { hs: MENU_HS_BTN, back: MENU_BACK_BTN },
   beginInitials() { G.mode = 'initials'; G.modeT = 1; INIT.letters = [0, 0, 0]; INIT.pos = 0; },
   get mode() { return G.mode; }, set mode(m) { G.mode = m; },
 };
