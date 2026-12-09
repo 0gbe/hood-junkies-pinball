@@ -60,133 +60,175 @@ function loadAssets() {
 
 // ---------------------------------------------------------------- audio (all synthesized)
 const Audio = (() => {
-  let ac = null, master = null, sfxBus = null, musBus = null, noiseBuf = null;
-  let muted = false, musicOn = true, nextBeat = 0, step = 0, timer = null, playing = false;
-  let acidOn = false, acidBus = null, vibGain = null; // bonus-table warp: slowed, detuned, wobbling trap
+  // ============================================================ custom Hood Junkies SFX engine
+  // SFX ONLY: no song, no beat, no loop, no drone. Every sound is a one-shot event.
+  // Sound buffers are synthesized by js/sounds.js (HJ_SFX) in small idle slices, turned into AudioBuffers on first
+  // use, and played through: [dry | acid FX chain] -> bus -> compressor -> brickwall limiter -> master -> speakers.
+  // If a buffer isn't ready (or synthesis fails) the old procedural oscillator voice plays instead.
+  let ac = null, master = null, bus = null, comp = null, lim = null, noiseBuf = null, analyser = null;
+  let muted = false, acidOn = false, acidChain = null;
+  const SFXLIB = (typeof window !== 'undefined' && window.HJ_SFX) || null;
+  const CACHE = {}, BUFS = {}, lastPlay = {}, lastVar = {};
+  const stats = { played: 0, fallback: 0, skipped: 0, muted: 0, active: 0, maxActive: 0, byName: {}, acidNodesLive: 0, acidChains: 0, errors: 0, rendered: 0, renderMs: 0 };
+  const evlog = [];
+  // ---- background synthesis in idle slices: main-table sounds first, then the bonus stage
+  const FIRST = ['ui', 'start', 'flipper', 'launch', 'spring', 'bumper', 'sling', 'wall', 'drop', 'punch', 'rock', 'lane', 'thump', 'saucer', 'ramp', 'drain', 'horn', 'mode', 'jackpot', 'levelup', 'save', 'gameover'];
+  const rank = a => a[2] === 'main' ? FIRST.indexOf(a[0]) : 100;
+  const queue = SFXLIB ? SFXLIB.PLAN.slice().sort((a, b) => rank(a) - rank(b) || a[1] - b[1]) : [];
+  let pumpT = null;
+  const HEAVY = { a_in: 1, a_out: 1, a_jackpot: 1, a_rock: 1, a_thump: 1, gameover: 1 }; // 30-90ms each: never synthesize these mid-play (frame hitch on phones)
+  function pump() {
+    pumpT = null; if (!queue.length) return;
+    if (queue[0] && HEAVY[queue[0][0]] && typeof G !== 'undefined' && G.mode === 'play' && !(G.acidNext && G.score > G.acidNext * 0.6)) { const j = queue.findIndex(q => !HEAVY[q[0]]); if (j < 0) { pumpT = setTimeout(pump, 600); return; } queue.unshift(queue.splice(j, 1)[0]); }
+    const t0 = performance.now();
+    do { const [n, v] = queue.shift(); try { (CACHE[n] = CACHE[n] || [])[v] = SFXLIB.render(n, v); stats.rendered++; } catch (e) { stats.errors++; } } while (queue.length && performance.now() - t0 < 4 && !(HEAVY[queue[0][0]] && typeof G !== 'undefined' && G.mode === 'play'));
+    stats.renderMs += performance.now() - t0;
+    pumpT = setTimeout(pump, 16);
+  }
+  function startSynth() { if (!pumpT && queue.length) pumpT = setTimeout(pump, 40); }
   function init() {
-    if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+    if (ac) { if (ac.state === 'suspended' || ac.state === 'interrupted') { try { ac.resume(); } catch (e) {} } return; }
     try {
       ac = new (window.AudioContext || window.webkitAudioContext)();
-      master = ac.createGain(); master.gain.value = muted ? 0 : 0.8;
-      const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
-      master.connect(comp); comp.connect(ac.destination);
-      sfxBus = ac.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
-      musBus = ac.createGain(); musBus.gain.value = 0.32; musBus.connect(master);
-      noiseBuf = ac.createBuffer(1, ac.sampleRate * 1, ac.sampleRate);
-      const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      bus = ac.createGain(); bus.gain.value = 1;
+      comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 8; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.15;
+      lim = ac.createDynamicsCompressor(); lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
+      // last-resort soft clipper: linear to 0.7, then a smooth knee that can never exceed 0.95
+      const clip = ac.createWaveShaper(), cv = new Float32Array(2049); for (let i = 0; i < cv.length; i++) { const x = i / 1024 - 1, a = Math.abs(x); cv[i] = (a <= 0.7 ? a : 0.7 + 0.25 * Math.tanh((a - 0.7) / 0.25)) * (x < 0 ? -1 : 1); } clip.curve = cv;
+      master = ac.createGain(); master.gain.value = muted ? 0 : 0.9;
+      bus.connect(comp); comp.connect(lim); lim.connect(clip); clip.connect(master); master.connect(ac.destination);
+      analyser = ac.createAnalyser(); analyser.fftSize = 2048; master.connect(analyser);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      // iOS/Safari unlock: resume + a silent one-sample buffer inside the gesture
+      try { ac.resume(); const sb = ac.createBuffer(1, 1, 22050), s = ac.createBufferSource(); s.buffer = sb; s.connect(ac.destination); s.start(0); } catch (e) {}
     } catch (e) { ac = null; }
+    startSynth();
   }
   const ok = () => ac && ac.state !== 'closed';
+  // ---- play a synthesized one-shot. opts: v (variant), gain, rate, jit (pitch jitter), gap (rate limit s), prio (2 = never dropped)
+  function getBuf(name, v) {
+    const key = name + '#' + v; let b = BUFS[key]; if (b) return b;
+    const arr = CACHE[name] && CACHE[name][v]; if (!arr) return null;
+    b = ac.createBuffer(arr.length, arr[0].length, SFXLIB.SR); for (let c = 0; c < arr.length; c++) b.copyToChannel(arr[c], c);
+    CACHE[name][v] = 0; // the AudioBuffer owns the samples now (halves memory)
+    return (BUFS[key] = b);
+  }
+  function play(name, o) {
+    o = o || {};
+    if (!ok() || !SFXLIB) return false;
+    const now = ac.currentTime, key = o.key || name; if (o.gap && now - (lastPlay[key] || -9) < o.gap) { stats.skipped++; return true; }
+    if (stats.active >= (o.prio >= 2 ? 40 : 26)) { stats.skipped++; return true; }
+    const nv = SFXLIB.DEFS[name].n; let v = o.v;
+    if (v == null) { do { v = Math.floor(Math.random() * nv); } while (nv > 1 && v === lastVar[name]); }
+    lastVar[name] = v;
+    const buf = getBuf(name, v % nv); if (!buf) return false;
+    lastPlay[key] = now; stats.played++; stats.byName[name] = (stats.byName[name] || 0) + 1; evlog.push(name); if (evlog.length > 400) evlog.shift();
+    if (muted) { stats.muted++; return true; }
+    const src = ac.createBufferSource(), g = ac.createGain();
+    src.buffer = buf; src.playbackRate.value = (o.rate || 1) * (1 + (Math.random() - 0.5) * (o.jit == null ? 0.07 : o.jit));
+    g.gain.value = (o.gain == null ? 1 : o.gain) * (1 + (Math.random() - 0.5) * 0.16);
+    src.connect(g); g.connect(o.dry ? bus : (acidOn && acidChain ? acidChain.input : bus));
+    stats.active++; stats.maxActive = Math.max(stats.maxActive, stats.active);
+    src.onended = () => { stats.active--; try { src.disconnect(); g.disconnect(); } catch (e) {} };
+    try { src.start(); } catch (e) { stats.active--; stats.errors++; }
+    return true;
+  }
+  // ---- bonus-stage FX chain: slow flanger + wobbling echo. Created on entry, torn down (and every node disconnected) after exit.
+  function makeAcidChain() {
+    const nodes = [], oscs = []; const N = n => { nodes.push(n); stats.acidNodesLive++; return n; };
+    const input = N(ac.createGain());
+    input.connect(bus);                                              // dry
+    const fl = N(ac.createDelay(0.03)); fl.delayTime.value = 0.004; // flanger
+    const fo = N(ac.createOscillator()), fg = N(ac.createGain()); fo.frequency.value = 0.23; fg.gain.value = 0.0028; fo.connect(fg); fg.connect(fl.delayTime); oscs.push(fo);
+    const fw = N(ac.createGain()); fw.gain.value = 0.3; input.connect(fl); fl.connect(fw); fw.connect(bus);
+    const ec = N(ac.createDelay(1.2)); ec.delayTime.value = 0.34;   // tape-wobble echo
+    const eo = N(ac.createOscillator()), eg = N(ac.createGain()); eo.frequency.value = 0.55; eg.gain.value = 0.006; eo.connect(eg); eg.connect(ec.delayTime); oscs.push(eo);
+    const lp = N(ac.createBiquadFilter()); lp.type = 'lowpass'; lp.frequency.value = 2200; const fb = N(ac.createGain()); fb.gain.value = 0.34; const ew = N(ac.createGain()); ew.gain.value = 0.28;
+    input.connect(ec); ec.connect(lp); lp.connect(fb); fb.connect(ec); lp.connect(ew); ew.connect(bus);
+    oscs.forEach(o => o.start());
+    stats.acidChains++;
+    return { input, fw, ew, fb, oscs, nodes, dead: false };
+  }
+  function killAcidChain(ch) { // fade the wet tails, then stop LFOs and disconnect everything
+    if (!ch || ch.dead) return; const t = ac.currentTime;
+    try { ch.fw.gain.setTargetAtTime(0, t, 0.4); ch.ew.gain.setTargetAtTime(0, t, 0.5); ch.fb.gain.setTargetAtTime(0, t, 0.25); } catch (e) {}
+    setTimeout(() => { ch.dead = true; ch.oscs.forEach(o => { try { o.stop(); } catch (e) {} }); ch.nodes.forEach(n => { try { n.disconnect(); } catch (e) {} stats.acidNodesLive--; }); }, 4600);
+  }
+  // ---- procedural fallback voices (only used if a synthesized buffer isn't ready or the engine failed)
   function env(g, t, a, peak, dec) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec); }
-  function kick(t, bus, vol = 1, f0 = 150, f1 = 42, dec = 0.45) {
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + 0.12);
-    env(g, t, 0.003, vol, dec); o.connect(g); g.connect(bus); o.start(t); o.stop(t + dec + 0.05);
-  }
-  function b808(t, bus, freq, dur, vol = 0.8, slideTo = 0) {
-    const o = ac.createOscillator(), g = ac.createGain(), sh = ac.createWaveShaper();
-    const curve = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 2.2); }
-    sh.curve = curve; o.type = 'sine'; vib(o, bus); o.frequency.setValueAtTime(freq * 2.2, t); o.frequency.exponentialRampToValueAtTime(freq, t + 0.05);
-    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur * 0.9);
-    env(g, t, 0.004, vol, dur); o.connect(sh); sh.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.05);
-  }
-  function noise(t, bus, dur, vol, hp = 7000, bp = 0) {
-    const s = ac.createBufferSource(); s.buffer = noiseBuf; const f = ac.createBiquadFilter();
-    f.type = bp ? 'bandpass' : 'highpass'; f.frequency.value = bp || hp; if (bp) f.Q.value = 1.2;
-    const g = ac.createGain(); env(g, t, 0.001, vol, dur);
-    s.connect(f); f.connect(g); g.connect(bus); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
-  }
-  function vib(o, bus) { if (acidOn && vibGain && bus === acidBus) try { vibGain.connect(o.detune); } catch (e) {} }
-  function ensureAcid() {
-    if (acidBus || !ok()) return;
-    try {
-      acidBus = ac.createGain(); acidBus.gain.value = 1.1;
-      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1000; lp.Q.value = 6;
-      const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 96 / 60 / 2; lg.gain.value = 700; lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
-      const warble = ac.createDelay(0.2); warble.delayTime.value = 0.02; // tape warble = slow pitch wobble on everything
-      const wo = ac.createOscillator(), wg = ac.createGain(); wo.frequency.value = 0.4; wg.gain.value = 0.009; wo.connect(wg); wg.connect(warble.delayTime); wo.start();
-      const echo = ac.createDelay(1.5), fb = ac.createGain(), wet = ac.createGain(); echo.delayTime.value = 60 / 96 * 0.75; fb.gain.value = 0.42; wet.gain.value = 0.45;
-      acidBus.connect(lp); lp.connect(warble); warble.connect(musBus); warble.connect(echo); echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(musBus);
-      const vo = ac.createOscillator(); vo.frequency.value = 4.6; vibGain = ac.createGain(); vibGain.gain.value = 30; vo.connect(vibGain); vo.start();
-    } catch (e) { acidBus = null; }
-  }
-  function pad(t, f, dur, vol) { // detuned, slow-swelling saw pad for the trip
-    const g = ac.createGain(), lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    [-14, 9, 1205].forEach(c => { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = c; vib(o, acidBus); o.connect(lp); o.start(t); o.stop(t + dur + 0.05); });
-    lp.connect(g); g.connect(acidBus);
-  }
-  function tone(t, bus, type, f, dur, vol, f2) {
-    const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); vib(o, bus);
-    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
-    env(g, t, 0.005, vol, dur); o.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.05);
-  }
-  function horn(t, dur = 0.9, vol = 0.18, base = 440) {
-    // classic reggae/trap airhorn: stacked detuned saws with fast vibrato + stutter
-    const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t);
-    const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2600;
-    const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 7; lg.gain.value = 9; lfo.connect(lg);
-    [1, 1.007, 1.5, 0.5].forEach(m => {
-      const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(base * m, t);
-      o.frequency.linearRampToValueAtTime(base * m * 0.94, t + dur); lg.connect(o.frequency); o.connect(f); o.start(t); o.stop(t + dur + 0.1);
-    });
-    const pulses = [[0, 0.11], [0.14, 0.11], [0.28, dur - 0.28]];
-    pulses.forEach(([s, d]) => { g.gain.setValueAtTime(0.0001, t + s); g.gain.linearRampToValueAtTime(vol, t + s + 0.01); g.gain.setValueAtTime(vol, t + s + d - 0.02); g.gain.linearRampToValueAtTime(0.0001, t + s + d); });
-    f.connect(g); g.connect(sfxBus); lfo.start(t); lfo.stop(t + dur + 0.1);
-  }
-  const S = {
-    flipper() { if (!ok()) return; const t = ac.currentTime; noise(t, sfxBus, 0.05, 0.25, 2500); tone(t, sfxBus, 'square', 120, 0.04, 0.08, 60); },
-    bumper() { if (!ok()) return; const t = ac.currentTime; kick(t, sfxBus, 0.7, 220, 60, 0.18); tone(t, sfxBus, 'square', rand(520, 700), 0.07, 0.08, 300); },
-    sling() { if (!ok()) return; const t = ac.currentTime; noise(t, sfxBus, 0.06, 0.3, 0, 1800); kick(t, sfxBus, 0.4, 180, 70, 0.1); },
-    wall(v) { if (!ok()) return; const t = ac.currentTime; noise(t, sfxBus, 0.03, clamp(v / 4000, 0.02, 0.15), 0, 900); },
-    target() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'square', 880, 0.08, 0.1, 440); noise(t, sfxBus, 0.05, 0.2, 4000); },
-    rock() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'triangle', 1318, 0.08, 0.16); tone(t + 0.06, sfxBus, 'triangle', 1975, 0.16, 0.14); },
-    lane() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'sine', 660, 0.12, 0.15, 990); },
-    ramp() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'sawtooth', 200, 0.9, 0.06, 1200); noise(t, sfxBus, 0.9, 0.05, 3000); },
-    saucer() { if (!ok()) return; const t = ac.currentTime; b808(t, sfxBus, 55, 0.6, 0.6, 40); },
-    launch(p) { if (!ok()) return; const t = ac.currentTime; noise(t, sfxBus, 0.25, 0.3 + p * 0.3, 0, 600); kick(t, sfxBus, 0.6, 120, 40, 0.3); },
-    drain() { if (!ok()) return; const t = ac.currentTime; b808(t, sfxBus, 82, 1.1, 0.9, 30); tone(t, sfxBus, 'sawtooth', 300, 0.8, 0.06, 80); },
-    horn() { if (!ok()) return; horn(ac.currentTime); },
-    jackpot() { if (!ok()) return; const t = ac.currentTime; horn(t, 1.0, 0.2, 466); kick(t, sfxBus, 1, 160, 40, 0.6); [0, .08, .16, .24].forEach((d, i) => tone(t + d, sfxBus, 'square', [784, 988, 1175, 1568][i], 0.12, 0.08)); },
-    levelup() { if (!ok()) return; const t = ac.currentTime; [523, 659, 784, 1046].forEach((f, i) => tone(t + i * 0.07, sfxBus, 'square', f, 0.15, 0.09)); kick(t, sfxBus, 0.8); },
-    thump() { if (!ok()) return; const t = ac.currentTime; kick(t, sfxBus, 0.9, 120, 38, 0.5); },
-    tick() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'square', 1500, 0.02, 0.05); },
-    start() { if (!ok()) return; const t = ac.currentTime; horn(t, 1.1, 0.2, 440); b808(t, sfxBus, 49, 1.2, 0.9, 41); },
-    laced() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'sawtooth', 620, 1.4, 0.09, 38); tone(t + 0.05, sfxBus, 'sawtooth', 627, 1.4, 0.07, 41); b808(t + 0.2, sfxBus, 41, 1.6, 0.8, 30); noise(t, sfxBus, 1.2, 0.12, 0, 700); },
-    comedown() { if (!ok()) return; const t = ac.currentTime; tone(t, sfxBus, 'triangle', 90, 1.1, 0.12, 720); tone(t + 0.1, sfxBus, 'sine', 180, 1.0, 0.08, 1100); kick(t + 1.05, sfxBus, 0.9, 140, 40, 0.5); },
-    gameover() { if (!ok()) return; const t = ac.currentTime; [392, 349, 311, 262].forEach((f, i) => b808(t + i * 0.28, sfxBus, f / 4, 0.4, 0.7)); },
+  function fbKick(t, vol, f0, f1, dec) { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + 0.12); env(g, t, 0.003, vol, dec); o.connect(g); g.connect(bus); o.start(t); o.stop(t + dec + 0.05); }
+  function fbNoise(t, dur, vol, hp, bp) { const s = ac.createBufferSource(); s.buffer = noiseBuf; const f = ac.createBiquadFilter(); f.type = bp ? 'bandpass' : 'highpass'; f.frequency.value = bp || hp; const g = ac.createGain(); env(g, t, 0.001, vol, dur); s.connect(f); f.connect(g); g.connect(bus); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05); }
+  function fbTone(t, type, f, dur, vol, f2) { const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur); env(g, t, 0.005, vol, dur); o.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.05); }
+  const FB = {
+    flipper() { const t = ac.currentTime; fbNoise(t, 0.05, 0.25, 2500); fbTone(t, 'square', 120, 0.04, 0.08, 60); },
+    bumper() { const t = ac.currentTime; fbKick(t, 0.6, 220, 60, 0.18); fbTone(t, 'square', 600, 0.07, 0.07, 300); },
+    sling() { const t = ac.currentTime; fbNoise(t, 0.06, 0.3, 0, 1800); fbKick(t, 0.4, 180, 70, 0.1); },
+    wall() { const t = ac.currentTime; fbNoise(t, 0.03, 0.08, 0, 900); },
+    target() { const t = ac.currentTime; fbTone(t, 'square', 880, 0.08, 0.1, 440); fbNoise(t, 0.05, 0.2, 4000); },
+    rock() { const t = ac.currentTime; fbTone(t, 'triangle', 1318, 0.08, 0.16); fbTone(t + 0.06, 'triangle', 1975, 0.16, 0.14); },
+    lane() { const t = ac.currentTime; fbTone(t, 'sine', 660, 0.12, 0.15, 990); },
+    ramp() { const t = ac.currentTime; fbTone(t, 'sawtooth', 200, 0.9, 0.06, 1200); fbNoise(t, 0.9, 0.05, 3000); },
+    thump() { const t = ac.currentTime; fbKick(t, 0.8, 120, 38, 0.5); },
+    big() { const t = ac.currentTime; fbKick(t, 0.9, 160, 40, 0.6); [0, .08, .16, .24].forEach((d, i) => fbTone(t + d, 'square', [784, 988, 1175, 1568][i], 0.12, 0.08)); },
+    tick() { fbTone(ac.currentTime, 'square', 1500, 0.02, 0.05); },
+    drain() { const t = ac.currentTime; fbKick(t, 0.9, 82, 30, 1.0); fbTone(t, 'sawtooth', 300, 0.8, 0.06, 80); },
   };
-  // ---- trap beat: 140bpm, half-time snare, rolling hats, 808 slides
-  const BPM = 140, s16 = 60 / BPM / 4;
-  const kickPat = [1,0,0,0, 0,0,0,1, 0,0,1,0, 0,0,0,0, 1,0,0,0, 0,0,1,0, 0,1,0,0, 0,0,0,0];
-  const bassNotes = [43.65, 0, 0, 0, 0, 0, 0, 43.65, 0, 0, 51.91, 0, 0, 0, 0, 0, 38.89, 0, 0, 0, 0, 0, 38.89, 0, 0, 46.25, 0, 0, 0, 0, 0, 0];
-  function schedule() {
-    if (!ok() || !playing) return;
-    while (nextBeat < ac.currentTime + 0.12) {
-      const i = step % 32, t = nextBeat, bar = Math.floor(step / 32);
-      const A = acidOn && acidBus, bus = A ? acidBus : musBus, st = A ? 60 / 96 / 4 : s16, pf = A ? 0.84 : 1; // trip: 96bpm, ~3 semitones flat
-      if (musicOn) {
-        if (kickPat[i]) kick(t, bus, 0.9, 150 * pf, 42 * pf, A ? 0.6 : 0.45);
-        if (bassNotes[i]) { b808(t, bus, bassNotes[i] * pf, st * (i % 16 === 0 ? 5 : 3), 0.55, (i === 22 && bar % 2) ? bassNotes[i] * 0.75 * pf : 0); if (A) b808(t, bus, bassNotes[i] * pf * 1.013, st * 3, 0.25, bassNotes[i] * pf * 0.7); }
-        if (i % 16 === 8) { noise(t, bus, 0.18, 0.45, 0, 1800 * pf); noise(t + 0.01, bus, 0.12, 0.3, 5000); }
-        const roll = (bar % 2 === 1 && i >= 28) || (i >= 12 && i < 14 && bar % 4 === 3);
-        if (roll) { for (let k = 0; k < 3; k++) noise(t + k * st / 3, bus, 0.025, 0.12, 8000); }
-        else if (i % 2 === 0) noise(t, bus, 0.03, i % 4 === 0 ? 0.16 : 0.09, 8000);
-        if (i % 8 === 6 && bar % 2) tone(t, bus, 'triangle', [622, 587, 523, 466][bar % 4] * pf, st * 2, A ? 0.06 : 0.04);
-        if (A && i % 16 === 0) pad(t, [87.3, 77.8, 98, 73.4][(bar * 2 + (i ? 1 : 0)) % 4] * pf, st * 16, 0.05);
-        if (A && i % 4 === 2) tone(t, bus, 'sine', [1244, 1174, 1046, 932, 1396][(step >> 2) % 5] * pf, st * 3, 0.025, [1244, 1174, 1046, 932, 1396][(step >> 2) % 5] * pf * 0.94);
-      }
-      nextBeat += st; step++;
-    }
+  const FBMAP = { flipper: 'flipper', bumper: 'bumper', sling: 'sling', wall: 'wall', drop: 'target', punch: 'target', rock: 'rock', lane: 'lane', ramp: 'ramp', saucer: 'thump', thump: 'thump', launch: 'thump', spring: 'tick', drain: 'drain', horn: 'big', jackpot: 'big', levelup: 'big', ui: 'tick', start: 'big', gameover: 'drain', save: 'thump', mode: 'big' };
+  function ev(name, o) {
+    try {
+      if (!ok()) return;
+      if (play(name, o)) return;
+      // fallback voice
+      const g = name.replace(/^a_/, ''); const f = FB[FBMAP[g] || 'thump']; if (f && !muted && !(o && o.gap && ac.currentTime - (lastPlay['fb_' + g] || -9) < o.gap)) { lastPlay['fb_' + g] = ac.currentTime; stats.fallback++; f(); }
+    } catch (e) { stats.errors++; }
   }
+  const rv = n => Math.floor(Math.random() * n);
+  const S = {
+    flipper(i) { ev(acidOn ? 'a_flip' : 'flipper', { v: (i ? 1 : 0) + 2 * rv(acidOn ? 2 : 3), key: 'flip' + (i ? 1 : 0), gap: 0.03, prio: 2, jit: 0.05 }); },
+    bumper(i) { ev(acidOn ? 'a_bumper' : 'bumper', { v: (i == null ? rv(3) : i % 3) + 3 * rv(2), gap: 0.045, jit: 0.04 }); },
+    sling() { ev(acidOn ? 'a_sling' : 'sling', { gap: 0.09, prio: 1 }); },
+    wall(v) { ev(acidOn ? 'a_wall' : 'wall', { gain: clamp(v / 2500, 0.25, 1), gap: 0.07 }); },
+    target(kind) { if (acidOn) ev('a_zap', { gap: 0.05, prio: 1 }); else ev(kind === 'punch' ? 'punch' : 'drop', { gap: 0.05, prio: 1 }); },
+    rock() { ev(acidOn ? 'a_rock' : 'rock', { gap: 0.04, prio: 1 }); },
+    lane(i) { ev('lane', { v: (i || 0) % 4, gap: 0.06, prio: 1, jit: 0.04 }); },
+    ramp() { ev('ramp', { prio: 1, gap: 0.2 }); },
+    saucer() { ev(acidOn ? 'a_saucer' : 'saucer', { prio: 1, gap: 0.15 }); },
+    thump() { ev(acidOn ? 'a_thump' : 'thump', { prio: 1, gap: 0.1 }); },
+    launch(p) { ev('launch', { gain: 0.6 + 0.4 * clamp(p, 0, 1), rate: 0.92 + 0.16 * clamp(p, 0, 1), prio: 2, jit: 0.03 }); },
+    spring(p) { if (Math.abs(p - (S._sp || 0)) < 0.07) return; S._sp = p; ev('spring', { v: Math.min(3, Math.floor(p * 4)), rate: 0.85 + 0.5 * p, gain: 0.5 + 0.4 * p, gap: 0.05, jit: 0.02 }); },
+    drain() { ev('drain', { prio: 2, jit: 0.02, gap: 0.4 }); },
+    horn() { ev(acidOn ? 'a_jackpot' : 'horn', { prio: 2, jit: 0.02, gap: 0.25 }); },
+    mode() { ev('mode', { prio: 2, jit: 0.02, gap: 0.25 }); },
+    jackpot() { ev(acidOn ? 'a_jackpot' : 'jackpot', { prio: 2, jit: 0.02, gap: 0.25 }); },
+    levelup() { ev('levelup', { prio: 2, jit: 0.02, gap: 0.25 }); },
+    save() { ev('save', { prio: 2, jit: 0.02, gap: 0.25 }); },
+    tick() { ev('ui', { v: rv(2), gap: 0.03, prio: 2, jit: 0.03 }); },
+    start() { ev('start', { prio: 2, jit: 0.01 }); },
+    gameover() { ev('gameover', { prio: 2, jit: 0.01 }); },
+    laced() { ev('a_in', { prio: 2, jit: 0.01, dry: true }); },
+    comedown() { ev('a_out', { prio: 2, jit: 0.01, dry: true }); },
+    acidTick(n) { ev('a_tick', { v: clamp(5 - n, 0, 5), prio: 2, jit: 0.01, gain: n <= 3 ? 1 : 0.8 }); },
+  };
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
   return {
-    init, S,
-    startMusic() { if (!ok()) return; if (!playing) { playing = true; nextBeat = ac.currentTime + 0.05; step = 0; } if (!timer) timer = setInterval(schedule, 25); },
-    stopMusic() { playing = false; },
-    acid(on) { if (on) { ensureAcid(); acidOn = !!acidBus; } else { acidOn = false; if (vibGain) try { vibGain.disconnect(); } catch (e) {} } },
+    init, S, FB,
+    acid(on) {
+      if (on) { if (!ok()) { acidOn = true; return; } if (!acidChain || acidChain.dead) { try { acidChain = makeAcidChain(); } catch (e) { acidChain = null; stats.errors++; } } acidOn = true; }
+      else { acidOn = false; if (acidChain) { killAcidChain(acidChain); acidChain = null; } }
+    },
     get acidOn() { return acidOn; },
-    toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.8; return muted; },
+    toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.9; return muted; },
     get muted() { return muted; },
+    // test/debug hooks
+    stats() { return { ...stats, queue: queue.length, state: ac ? ac.state : 'none', sampleRate: ac ? ac.sampleRate : 0, acidChain: !!acidChain, library: !!SFXLIB }; },
+    events: evlog,
+    playTest(name, v) { return play(name, { v, prio: 2, jit: 0 }); },
+    names() { return SFXLIB ? Object.keys(SFXLIB.DEFS) : []; },
+    variants(n) { return SFXLIB.DEFS[n].n; },
+    peak() { if (!analyser) return 0; const a = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(a); let p = 0; for (let i = 0; i < a.length; i++) p = Math.max(p, Math.abs(a[i])); return p; },
+    ready() { return !queue.length; },
+    renderAllNow() { while (queue.length) { const [n, v] = queue.shift(); try { (CACHE[n] = CACHE[n] || [])[v] = SFXLIB.render(n, v); stats.rendered++; } catch (e) { stats.errors++; } } },
+    startSynth,
   };
 })();
 
@@ -449,7 +491,7 @@ function onContact(b, o, imp, nx, ny) {
   if (o.kind === 'bumper') {
     const vn = b.vx * nx + b.vy * ny; if (vn < 820) { b.vx += (820 - vn) * nx; b.vy += (820 - vn) * ny; }
     if (o.cool > 0) return; o.cool = 0.06; o.flash = 1;
-    Audio.S.bumper(); shake(3); burst(o.x, o.y, LIME, 8, 200); puff(o.x, o.y - 10, undefined, 3);
+    Audio.S.bumper(o.idx); shake(3); burst(o.x, o.y, LIME, 8, 200); puff(o.x, o.y - 10, undefined, 3);
     addScore(5000, o.x, o.y - 34); addJrok(1);
     if (G.md && G.md.id === 0) modeProgress(1, o.x, o.y);
   } else if (o.kind === 'sling') {
@@ -460,7 +502,7 @@ function onContact(b, o, imp, nx, ny) {
     G.litChar = nextChar(G.litChar); // slings rotate the lit Junkie
   } else if (o.kind === 'drop') {
     if (imp < 40 || !o.on) return;
-    o.on = false; G.drops[o.idx] = true; G.stats.dropHits = (G.stats.dropHits || 0) + 1; Audio.S.target(); burst(o.ax, (o.ay + o.by) / 2, LIME, 10);
+    o.on = false; G.drops[o.idx] = true; G.stats.dropHits = (G.stats.dropHits || 0) + 1; Audio.S.target('drop'); burst(o.ax, (o.ay + o.by) / 2, LIME, 10);
     addScore(25000, o.ax + 30, o.ay, 'JROK'[o.idx]);
     if (G.drops.every(Boolean)) {
       if (!G.multiball) { G.lockLit = true; callout('J · R · O · K', 'LOCK IS LIT — HIT THE TRAP', LIME); }
@@ -469,7 +511,7 @@ function onContact(b, o, imp, nx, ny) {
     }
   } else if (o.kind === 'punch') {
     if (imp < 40 || o.cool > 0) return; o.cool = 0.25;
-    Audio.S.target(); addScore(15000, o.ax - 30, o.ay, 'PUNCH');
+    Audio.S.target('punch'); addScore(15000, o.ax - 30, o.ay, 'PUNCH');
     if (!G.punches[o.idx]) { G.punches[o.idx] = true; o.lit = true; }
     if (G.punches.every(Boolean)) {
       G.punches = [false, false, false]; T.punches.forEach(p => p.lit = false);
@@ -520,7 +562,7 @@ function sensors(b, px, py) {
 }
 function laneHit(i, b) {
   if (G.lanes[i]) { addScore(2500); return; }
-  G.lanes[i] = true; Audio.S.lane(); addScore(10000, LANES[i], 125, LANE_LETTERS[i]);
+  G.lanes[i] = true; Audio.S.lane(i); addScore(10000, LANES[i], 125, LANE_LETTERS[i]);
   if (G.skill.t > 0 && i === G.skill.lane) { callout('SKILL SHOT', 'PICK YOUR CORNER', LIME, 1.4); addScore(500000); addJrok(10); G.skill.t = 0; }
   if (G.lanes.every(Boolean)) {
     G.lanes = [false, false, false, false]; G.hoodDone++;
@@ -587,7 +629,7 @@ const MODE_GOAL = [20, 4, 15, 5, 6], MODE_TIME = [30, 35, 35, 40, 45];
 function startMode(i) {
   const c = CHARS[i]; G.stats.modes = (G.stats.modes || 0) + 1;
   G.md = { id: i, t: MODE_TIME[i], prog: 0, goal: MODE_GOAL[i], hit: {} };
-  charPop(i, c.mode); callout(c.mode, c.desc.toUpperCase(), c.color, 2.4); Audio.S.horn(); flash(c.color, 0.35);
+  charPop(i, c.mode); callout(c.mode, c.desc.toUpperCase(), c.color, 2.4); Audio.S.mode(); flash(c.color, 0.35);
   if (i === 1) { G.ghost.t = 0; pickGhost(); }
   if (i === 2) { for (let k = 0; k < 6; k++) spawnRock(true); }
   if (i === 4) { addMultiballBalls(1); G.multiball = true; G.mbKind = 'smoke'; G.ballSave = Math.max(G.ballSave, 8); }
@@ -662,7 +704,7 @@ function acidContact(b, o, imp, nx, ny) {
   const A = G.acid; if (!A) return;
   if (o.kind === 'acidbumper') {
     const vn = b.vx * nx + b.vy * ny; if (vn < 820) { b.vx += (820 - vn) * nx; b.vy += (820 - vn) * ny; }
-    if (o.cool > 0) return; o.cool = 0.06; o.flash = 1; Audio.S.bumper(); shake(3); burst(o.x, o.y, acidHue(o.x), 10, 240);
+    if (o.cool > 0) return; o.cool = 0.06; o.flash = 1; Audio.S.bumper(o.idx); shake(3); burst(o.x, o.y, acidHue(o.x), 10, 240);
     if (o.face < 0) { addScore(20000, o.x, o.y - 50, 'THIRD EYE'); addJrok(3); A.eye++; } else { addScore(10000, o.x, o.y - 40); addJrok(2); }
   } else if (o.kind === 'acidsling') {
     if (imp < 70 || o.cool > 0) return;
@@ -701,7 +743,8 @@ function acidRespawn(b) { // draining on the trip never costs the ball
   Audio.S.saucer(); pop(280, 600, "STILL TRIPPIN'", LIME);
 }
 function acidUpdate(dt) {
-  const A = G.acid; A.t -= dt; A.el += dt;
+  const A = G.acid; const prevT = A.t; A.t -= dt; A.el += dt;
+  for (let k = 5; k >= 1; k--) if (prevT > k && A.t <= k) Audio.S.acidTick(k); // glowing countdown ticks, last 5s
   physicsTick();
   for (const b of G.balls) {
     if (b.state === 'acidhold') {
@@ -1127,11 +1170,11 @@ function drawHandle() {
 const HANDLE_HITS = []; let pendingLink = null;
 function handleHit(x, y) { if (G.mode !== 'scores' && G.mode !== 'attract') return null; for (const r of HANDLE_HITS) if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.handle; return null; }
 function openX(h) { const u = xUrl(h); if (!u) return; try { window.open(u, '_blank', 'noopener,noreferrer'); } catch (e) {} }
-function goScores() { G.menuBoard = false; G.mode = 'scores'; G.modeT = 0; NET.tab = 0; Audio.stopMusic(); refreshBoards(true); }
+function goScores() { G.menuBoard = false; G.mode = 'scores'; G.modeT = 0; NET.tab = 0; refreshBoards(true); }
 
 // ---------------------------------------------------------------- game flow
 function startGame() {
-  Audio.init(); Audio.S.start(); Audio.startMusic(); netKick();
+  Audio.init(); Audio.S.start(); netKick();
   newGameState(); G.mode = 'play'; G.modeT = 0; G.stats.games++;
   FX.callouts = []; FX.pops = [];
   startBall(true);
@@ -1148,7 +1191,7 @@ function drainBall(b) {
   b.state = 'gone'; G.stats.drains++;
   const live = G.balls.filter(x => x.state !== 'gone').length;
   if (G.ballSave > 0) {
-    G.serveQueue++; G.serveT = 0.6; callout('BALL SAVED', 'YOU STILL OWN IT THE WHOLE TIME', LIME, 1.4); Audio.S.thump(); return;
+    G.serveQueue++; G.serveT = 0.6; callout('BALL SAVED', 'YOU STILL OWN IT THE WHOLE TIME', LIME, 1.4); Audio.S.save(); return;
   }
   if (live + G.serveQueue >= 2) { return; }
   if (live + G.serveQueue === 1) { endMultiball(); return; }
@@ -1230,11 +1273,11 @@ function update(dt) {
   T.flippers[0].held = keys.left || touch.left || (bot && botState.flip[0]);
   T.flippers[1].held = keys.right || touch.right || (bot && botState.flip[1]);
   T.flippers.forEach(f => { if (f.held) f.lastHeld = G.time; });
-  T.flippers.forEach((f, i) => { if (f.held && !prevHeld[i]) { Audio.S.flipper(); if (!G.acid) { G.laneSpin++; rotateLanes(i === 0 ? -1 : 1); } } });
+  T.flippers.forEach((f, i) => { if (f.held && !prevHeld[i]) { Audio.S.flipper(i); if (!G.acid) { G.laneSpin++; rotateLanes(i === 0 ? -1 : 1); } } });
   if (G.acid) { acidUpdate(dt); if (bot) botThink(dt); return; } // main table state is frozen while tripping
   // plunger
   const pHeld = keys.plunge || touch.plunge || (bot && botState.plunge);
-  if (pHeld) { plunge.held = true; plunge.p = Math.min(1, plunge.p + dt * 1.1); }
+  if (pHeld) { plunge.held = true; plunge.p = Math.min(1, plunge.p + dt * 1.1); if (shooterBall()) Audio.S.spring(plunge.p); }
   else if (plunge.held) { plunge.held = false; if (!launch(plunge.p)) {} plunge.p = 0; }
   // serve queued balls (multiball / ball save) one at a time
   if (G.serveQueue > 0) { G.serveT -= dt; if (G.serveT <= 0 && !laneBusy()) { serveBall(); G.balls[G.balls.length - 1].autoServe = true; G.serveQueue--; G.serveT = 0.9; } }
@@ -1939,6 +1982,9 @@ window.addEventListener('keydown', e => {
   if (k) keys[k] = true;
 });
 window.addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
+// iOS/Safari only unlock WebAudio on touchend/click, so unlock on every kind of gesture end too
+['touchend', 'mouseup', 'click', 'pointerup'].forEach(t => window.addEventListener(t, () => Audio.init(), { passive: true }));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Audio.init(); });
 window.addEventListener('blur', () => { keys.left = keys.right = keys.plunge = false; if (G.mode === 'play') G.mode = 'paused'; });
 function toLogical(t) { const r = canvas.getBoundingClientRect(); return [(t.clientX - r.left) / VS, (t.clientY - r.top) / VS]; }
 const activeTouches = new Map();
@@ -1977,11 +2023,12 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && G.m
 buildTable(); buildAcid();
 HS = loadScores(); NET.pend = loadPending().length;
 newGameState();
+Audio.startSynth();
 loadAssets().then(() => { resize(); G.mode = 'title'; G.modeT = 0; });
 requestAnimationFrame(frame);
 
 window.HJ = {
-  G, T, FX, CHARS, PROF, IMG,
+  G, T, FX, CHARS, PROF, IMG, Audio,
   start() { startGame(); },
   keys, setBot(on, skill = 0.55, noflip = false) { bot = on; botState.skill = skill; botState.noflip = noflip; botState.flip = [false, false]; botState.plunge = false; },
   setHeadless(h) { headless = h; },
