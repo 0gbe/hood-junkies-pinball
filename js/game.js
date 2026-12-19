@@ -86,8 +86,58 @@ const Audio = (() => {
     pumpT = setTimeout(pump, 16);
   }
   function startSynth() { if (!pumpT && queue.length) pumpT = setTimeout(pump, 40); }
+  // Core sounds (first flip / bumper / sling / launch / menu click...) are rendered right away on the first gesture so the very
+  // first hit on a slow phone already plays the real custom sound instead of the fallback beep.
+  const CORE = { flipper: 1, bumper: 1, sling: 1, launch: 1, ui: 1, start: 1, rock: 1, wall: 1 };
+  let coreDone = false;
+  function renderCore() {
+    if (coreDone || !SFXLIB) return; coreDone = true;
+    for (let i = queue.length - 1; i >= 0; i--) { const [n, v] = queue[i]; if (!CORE[n]) continue; queue.splice(i, 1); try { (CACHE[n] = CACHE[n] || [])[v] = SFXLIB.render(n, v); stats.rendered++; } catch (e) { stats.errors++; } }
+  }
+
+  // ---- iPhone / iPad sound unlock -----------------------------------------------------------------------------------------------------
+  // iOS plays Web Audio in the "ambient" audio session, which the side Ring/Silent switch mutes (HTML <audio> is not muted). Two fixes, both applied:
+  //  (a) ask for the "playback" session: navigator.audioSession.type = 'playback' (Safari 16.4+ / iOS 16.4+);
+  //  (b) on iOS, start a tiny silent <audio> clip (plays inline, not muted) inside the tap, which moves the page onto the media channel on older iOS.
+  // The silent clip is one-shot (0.1 s, not a loop, not music) and is only restarted after returning from the background / an interruption.
+  const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+  let silEl = null, silPlays = 0, unlocked = false, gestures = 0, resumes = 0;
+  function iosPlayback(force) {
+    try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {}
+    if (!IOS) return;
+    try {
+      if (!silEl) {
+        const a = document.createElement('audio'); a.id = 'hj-ios-silent'; a.src = SILENT_WAV; a.preload = 'auto';
+        a.setAttribute('playsinline', ''); a.setAttribute('webkit-playsinline', ''); a.playsInline = true; a.muted = false; a.volume = 1;
+        a.setAttribute('aria-hidden', 'true'); a.style.cssText = 'position:absolute;width:0;height:0;opacity:0;pointer-events:none';
+        (document.body || document.documentElement).appendChild(a); silEl = a;
+      }
+      // first tap: always play it (inside the gesture). Later taps: only if the session may have been lost (force) — never overlap a playing clip.
+      if (silEl.paused && (force || silPlays === 0)) { silPlays++; const pr = silEl.play(); if (pr && pr.catch) pr.catch(() => { silPlays--; }); }
+    } catch (e) {}
+  }
+  function silentTick() { // iOS unlock: a 1-sample silent buffer started synchronously inside the gesture
+    try { const sb = ac.createBuffer(1, 1, ac.sampleRate || 22050), s = ac.createBufferSource(); s.buffer = sb; s.connect(ac.destination); s.start(0); } catch (e) {}
+  }
+  function wake() { // resume from 'suspended' or iOS 'interrupted'
+    if (!ac || ac.state === 'running' || ac.state === 'closed') return;
+    resumes++;
+    try { const p = ac.resume(); if (p && p.then) p.then(() => {}, () => {}); } catch (e) {}
+    if (ac.state === 'interrupted') { const c = ac; setTimeout(() => { if (ac === c && c.state === 'interrupted') { try { const q = c.suspend(); (q && q.then ? q : Promise.resolve()).then(() => c.resume()).catch(() => {}); } catch (e) {} } }, 250); }
+  }
+  // Called synchronously from every gesture (touchstart, touchend, pointerup, click, keydown, and the canvas touch handlers).
+  function gesture(fromGesture) {
+    gestures += fromGesture ? 1 : 0;
+    if (fromGesture) iosPlayback(false);
+    if (ac && ac.state === 'closed') { ac = null; master = null; }
+    if (!ac) { if (fromGesture) init(); return; }
+    wake();
+    if (fromGesture && !unlocked) { unlocked = true; silentTick(); }
+  }
   function init() {
-    if (ac) { if (ac.state === 'suspended' || ac.state === 'interrupted') { try { ac.resume(); } catch (e) {} } return; }
+    iosPlayback(false); renderCore();
+    if (ac) { wake(); return; }
     try {
       ac = new (window.AudioContext || window.webkitAudioContext)();
       bus = ac.createGain(); bus.gain.value = 1;
@@ -100,7 +150,9 @@ const Audio = (() => {
       analyser = ac.createAnalyser(); analyser.fftSize = 2048; master.connect(analyser);
       noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       // iOS/Safari unlock: resume + a silent one-sample buffer inside the gesture
-      try { ac.resume(); const sb = ac.createBuffer(1, 1, 22050), s = ac.createBufferSource(); s.buffer = sb; s.connect(ac.destination); s.start(0); } catch (e) {}
+      try { ac.resume(); } catch (e) {}
+      silentTick(); unlocked = true;
+      try { ac.addEventListener('statechange', () => { if (ac && ac.state !== 'running' && ac.state !== 'closed' && !document.hidden) setTimeout(() => { if (ac && ac.state !== 'running' && !document.hidden) wake(); }, 300); }); } catch (e) {}
     } catch (e) { ac = null; }
     startSynth();
   }
@@ -109,7 +161,7 @@ const Audio = (() => {
   function getBuf(name, v) {
     const key = name + '#' + v; let b = BUFS[key]; if (b) return b;
     const arr = CACHE[name] && CACHE[name][v]; if (!arr) return null;
-    b = ac.createBuffer(arr.length, arr[0].length, SFXLIB.SR); for (let c = 0; c < arr.length; c++) b.copyToChannel(arr[c], c);
+    b = ac.createBuffer(arr.length, arr[0].length, SFXLIB.SR); for (let c = 0; c < arr.length; c++) { if (b.copyToChannel) b.copyToChannel(arr[c], c); else b.getChannelData(c).set(arr[c]); }
     CACHE[name][v] = 0; // the AudioBuffer owns the samples now (halves memory)
     return (BUFS[key] = b);
   }
@@ -220,7 +272,8 @@ const Audio = (() => {
     toggleMute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.9; return muted; },
     get muted() { return muted; },
     // test/debug hooks
-    stats() { return { ...stats, queue: queue.length, state: ac ? ac.state : 'none', sampleRate: ac ? ac.sampleRate : 0, acidChain: !!acidChain, library: !!SFXLIB }; },
+    stats() { return { ...stats, queue: queue.length, state: ac ? ac.state : 'none', sampleRate: ac ? ac.sampleRate : 0, acidChain: !!acidChain, library: !!SFXLIB, ios: IOS, gestures, resumes, session: (typeof navigator !== 'undefined' && navigator.audioSession) ? navigator.audioSession.type : 'n/a', silentEl: silEl ? { plays: silPlays, paused: silEl.paused, muted: silEl.muted, volume: silEl.volume, inline: silEl.hasAttribute('playsinline') } : null, coreDone, masterGain: master ? master.gain.value : null }; },
+    gesture, back() { if (document.hidden) return; try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {} if (IOS && silEl) iosPlayback(true); if (ac) wake(); },
     events: evlog,
     playTest(name, v) { return play(name, { v, prio: 2, jit: 0 }); },
     names() { return SFXLIB ? Object.keys(SFXLIB.DEFS) : []; },
@@ -1756,7 +1809,12 @@ function drawHUD() {
   ctx.restore();
   ctx.drawImage(dotLayer, 0, 0, LW, HUD);
   // mute button
-  ctx.save(); ctx.font = `12px ${FONT}`; ctx.fillStyle = Audio.muted ? DANGER : '#8a9678'; ctx.textAlign = 'right'; ctx.fillText(Audio.muted ? 'MUTED' : 'SOUND', LW - 18, 146); ctx.restore();
+  ctx.save(); ctx.font = `12px ${FONT}`; ctx.textAlign = 'center';
+  { const lbl = Audio.muted ? 'MUTED' : (Audio.stats().state === 'running' || Audio.stats().state === 'none' ? 'SOUND' : 'TAP FOR SOUND');
+    const w = Math.max(58, ctx.measureText(lbl).width + 18), x0 = LW - 12 - w;
+    ctx.fillStyle = 'rgba(5,6,5,0.8)'; ctx.fillRect(x0, 132, w, 20); ctx.strokeStyle = Audio.muted ? DANGER : (lbl === 'TAP FOR SOUND' ? LIME : '#3a4433'); ctx.lineWidth = 1.5; ctx.strokeRect(x0, 132, w, 20);
+    ctx.fillStyle = Audio.muted ? DANGER : (lbl === 'TAP FOR SOUND' ? LIME : '#9aaa86'); ctx.fillText(lbl, x0 + w / 2, 146); }
+  ctx.restore();
 }
 function panel(y, h) { ctx.fillStyle = 'rgba(5,6,5,0.88)'; ctx.fillRect(30, y, LW - 60, h); ctx.strokeStyle = LIME; ctx.lineWidth = 3; ctx.strokeRect(30, y, LW - 60, h); }
 function drawTitle() {
@@ -1982,9 +2040,12 @@ window.addEventListener('keydown', e => {
   if (k) keys[k] = true;
 });
 window.addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
-// iOS/Safari only unlock WebAudio on touchend/click, so unlock on every kind of gesture end too
-['touchend', 'mouseup', 'click', 'pointerup'].forEach(t => window.addEventListener(t, () => Audio.init(), { passive: true }));
-document.addEventListener('visibilitychange', () => { if (!document.hidden) Audio.init(); });
+// iOS/Safari unlock: run synchronously inside every kind of gesture (capture phase, so it runs even if a handler stops the event).
+// touchstart alone is not always enough on iOS, so touchend/pointerup/click/keydown all unlock and re-resume too.
+['touchstart', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'keydown'].forEach(t => window.addEventListener(t, () => Audio.gesture(true), { passive: true, capture: true }));
+document.addEventListener('visibilitychange', () => Audio.back());
+window.addEventListener('pageshow', () => Audio.back());
+window.addEventListener('focus', () => Audio.back());
 window.addEventListener('blur', () => { keys.left = keys.right = keys.plunge = false; if (G.mode === 'play') G.mode = 'paused'; });
 function toLogical(t) { const r = canvas.getBoundingClientRect(); return [(t.clientX - r.left) / VS, (t.clientY - r.top) / VS]; }
 const activeTouches = new Map();
@@ -2010,8 +2071,8 @@ function onPointerDown(x, y, id) {
   if (anyStart()) return;
   if (G.mode === 'play') { activeTouches.set(id, zoneFor(x, y)); refreshTouch(); }
 }
-canvas.addEventListener('touchstart', e => { e.preventDefault(); isTouch = true; for (const t of e.changedTouches) { const [x, y] = toLogical(t); onPointerDown(x, y, t.identifier); } }, { passive: false });
-const endT = e => { e.preventDefault(); for (const t of e.changedTouches) { activeTouches.delete(t.identifier); if (pendingLink && pendingLink.id === t.identifier) { const [x, y] = toLogical(t), h = pendingLink.h; pendingLink = null; if (e.type === 'touchend' && handleHit(x, y) === h) openX(h); } } refreshTouch(); };
+canvas.addEventListener('touchstart', e => { Audio.gesture(true); e.preventDefault(); isTouch = true; for (const t of e.changedTouches) { const [x, y] = toLogical(t); onPointerDown(x, y, t.identifier); } }, { passive: false });
+const endT = e => { if (e.type === 'touchend') Audio.gesture(true); e.preventDefault(); for (const t of e.changedTouches) { activeTouches.delete(t.identifier); if (pendingLink && pendingLink.id === t.identifier) { const [x, y] = toLogical(t), h = pendingLink.h; pendingLink = null; if (e.type === 'touchend' && handleHit(x, y) === h) openX(h); } } refreshTouch(); };
 canvas.addEventListener('touchend', endT, { passive: false }); canvas.addEventListener('touchcancel', endT, { passive: false });
 canvas.addEventListener('mousedown', e => { if (isTouch && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return; const [x, y] = toLogical(e); onPointerDown(x, y, 'mouse'); });
 window.addEventListener('mouseup', e => { activeTouches.delete('mouse'); refreshTouch(); if (pendingLink && pendingLink.id === 'mouse') { const h = pendingLink.h; pendingLink = null; const [x, y] = toLogical(e); if (handleHit(x, y) === h) openX(h); } });

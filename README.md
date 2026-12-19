@@ -14,3 +14,12 @@ Made for Ogbe (@_0gbe). **Play:** https://0gbe.github.io/hood-junkies-pinball/
 Vanilla JS + canvas, no build step. Images are embedded as WebP data URIs in `js/assets-data.js`; the headline font (Velum Stroke, from hoodjunkies.world) is embedded in `js/font.js`. All sound is custom-synthesized sound effects only (`js/sounds.js`, no audio files, **no music or background loop**): record scratches, gritty flipper clacks, 808 stove bumpers, butane-torch sizzle, spray-can rattles, $JROK crystal clinks, cash-register jackpots, airhorns and a vinyl power-down on drain; the acid stage has its own stereo psychedelic palette. Mute with M.
 
 Fan game, not affiliated with Hood Junkies or Robinhood. Hood Junkies brand art by Glyf (@glyf82). Not financial advice.
+
+### iPhone sound fix
+On iPhone/iPad the side Ring/Silent switch mutes Web Audio (iOS plays it in the "ambient" session), which is why the game could be silent on iOS mobile.
+Fix (same approach as Beast PinBall): on unlock the game sets `navigator.audioSession.type = 'playback'` (iOS 16.4+), and on iOS it also plays a 0.1 s silent
+`<audio>` clip (playsinline, unmuted) inside the first tap so older iOS moves the page to the media channel. The clip is one-shot, not a loop and not music.
+Unlock runs synchronously on touchstart, touchend, pointerdown/up, mouse, click and keydown (capture phase, and inside the canvas touch handlers before
+`preventDefault()`); a context left `suspended` or `interrupted` (call, Siri, background) is resumed on the next tap and on
+visibilitychange/pageshow/focus. The core sounds (flipper, bumper, sling, launch, ui, start, rock, wall) are rendered immediately on the first gesture.
+The on-screen SOUND / MUTED pill (top right of the HUD, tap to toggle) shows TAP FOR SOUND if audio is still locked. Test: `node tests/ios_audio.js [url]`.
