@@ -283,6 +283,7 @@ const Audio = (() => {
     renderAllNow() { while (queue.length) { const [n, v] = queue.shift(); try { (CACHE[n] = CACHE[n] || [])[v] = SFXLIB.render(n, v); stats.rendered++; } catch (e) { stats.errors++; } } },
     startSynth,
   };
+
 })();
 
 // ---------------------------------------------------------------- table geometry
@@ -382,6 +383,8 @@ function hitCirc(b, c) {
   b.x += nx * (R - d); b.y += ny * (R - d);
   resolve(b, nx, ny, 0, 0, c.e, 0.05, c);
 }
+let FLIP_PASS = 0; // collision iteration inside the substep (feel tweaks run once per substep)
+function it_first(b) { return FLIP_PASS === 0; }
 function hitFlipper(b, f) {
   const ca = Math.cos(f.a), sa = Math.sin(f.a), tx = f.px + ca * f.len, ty = f.py + sa * f.len;
   const abx = tx - f.px, aby = ty - f.py;
@@ -394,6 +397,7 @@ function hitFlipper(b, f) {
   // surface velocity of the flipper at contact point
   const rx = qx - f.px, ry = qy - f.py; const svx = -f.w * ry, svy = f.w * rx;
   resolve(b, nx, ny, svx, svy, 0.35, 0.12, f);
+  if (it_first(b)) flipperFeel(b, f, t, nx, ny);
   if (f.held || f.w !== 0) b.lastFlip = G.time;
 }
 function resolve(b, nx, ny, svx, svy, e, fr, obj) {
@@ -443,6 +447,7 @@ function physicsTick() {
       for (let it = 0; it < 2; it++) {
         for (const sg of TT.segs) if (sg.on) hitSeg(b, sg);
         for (const c of TT.circs) if (c.on) hitCirc(b, c);
+        FLIP_PASS = it;
         for (const f of T.flippers) hitFlipper(b, f);
       }
       const sp = Math.hypot(b.vx, b.vy); if (sp > MAX_SPEED) { b.vx *= MAX_SPEED / sp; b.vy *= MAX_SPEED / sp; }
@@ -545,6 +550,7 @@ function onContact(b, o, imp, nx, ny) {
     const vn = b.vx * nx + b.vy * ny; if (vn < 820) { b.vx += (820 - vn) * nx; b.vy += (820 - vn) * ny; }
     if (o.cool > 0) return; o.cool = 0.06; o.flash = 1;
     Audio.S.bumper(o.idx); shake(3); burst(o.x, o.y, LIME, 8, 200); puff(o.x, o.y - 10, undefined, 3);
+    lightPool(o.x, o.y, o.idx === 2 ? AMBER : LIME, 78, 0.75, 0.55);
     addScore(5000, o.x, o.y - 34); addJrok(1);
     if (G.md && G.md.id === 0) modeProgress(1, o.x, o.y);
   } else if (o.kind === 'sling') {
@@ -552,6 +558,7 @@ function onContact(b, o, imp, nx, ny) {
     // only the kicking face kicks: normal must face toward table centre
     const kick = 620; b.vx += nx * kick; b.vy += ny * kick; o.cool = 0.1; o.flash = 1;
     Audio.S.sling(); shake(2); addScore(1000);
+    lightPool((o.ax + o.bx) / 2, (o.ay + o.by) / 2, AMBER, 60, 0.6, 0.45);
     G.litChar = nextChar(G.litChar); // slings rotate the lit Junkie
   } else if (o.kind === 'drop') {
     if (imp < 40 || !o.on) return;
@@ -608,7 +615,7 @@ function sensors(b, px, py) {
   else if (d < 30 && !cool && sv < 900) { b.vx -= dx * 2.5 * TICK; b.vy -= dy * 2.5 * TICK; }
   // $JROK rocks
   for (const r of G.rocks) if (!r.got && Math.abs(b.x - r.x) < 26 && Math.abs(b.y - r.y) < 26 && Math.hypot(b.x - r.x, b.y - r.y) < 25) {
-    r.got = true; Audio.S.rock(); burst(r.x, r.y, LIME, 12, 220);
+    r.got = true; Audio.S.rock(); burst(r.x, r.y, LIME, 12, 220); lightPool(r.x, r.y, LIME, 64, 0.8, 0.6);
     addJrok(3, r.x, r.y); addScore(10000);
     if (G.md && G.md.id === 2) modeProgress(1, r.x, r.y);
   }
@@ -627,7 +634,7 @@ function laneHit(i, b) {
 }
 function captureRamp(b, shot) {
   b.state = 'ramp'; b.ramp = { path: shot === 'lramp' ? RAMP_L : RAMP_R, t: 0, dur: 1.05 };
-  Audio.S.ramp(); shotMade(shot, b);
+  Audio.S.ramp(); shotMade(shot, b); hitStop(20); shake(3);
 }
 function saucerHit(b) {
   Audio.S.saucer(); shake(6); burst(SAUCER.x, SAUCER.y, LIME, 18, 300);
@@ -635,7 +642,7 @@ function saucerHit(b) {
   shotMade('saucer', b);
   if (G.multiball && G.superLit) {
     G.superLit = false; G.jackpots = 0; const v = addScore(G.jackpot * 3);
-    callout('SUPER JACKPOT', 'THE COOK LIGHTS THE BLOCK · ' + fmt(v), LIME, 2.4); Audio.S.jackpot(); flash(LIME, 0.6); shake(16);
+    callout('SUPER JACKPOT', 'THE COOK LIGHTS THE BLOCK · ' + fmt(v), LIME, 2.4); Audio.S.jackpot(); flash(LIME, 0.6); shake(16); hitStop(25);
   } else if (G.lockLit && !G.multiball && !G.wizard) {
     b.holdFor = 1.6; doLock();
   } else if (G.modeLit && !G.md && !G.multiball && !G.wizard) {
@@ -660,13 +667,14 @@ function shotMade(shot, b) {
     addJrok(shot.includes('ramp') ? 5 : 3);
   }
   // combos
-  if (G.combo.t > 0 && G.combo.last !== shot) { G.combo.n++; addScore(100000 * G.combo.n); callout(`${G.combo.n + 1}X COMBO`, 'FLIP IT', CYAN, 1.1); } else G.combo.n = 0;
+  if (G.combo.t > 0 && G.combo.last !== shot) { G.combo.n++; addScore(100000 * G.combo.n); callout(`${G.combo.n + 1}X COMBO`, 'FLIP IT', CYAN, 1.1);
+    if (G.combo.n + 1 >= 3) stickerCut(G.md ? G.md.id : (G.litChar || 0), `${G.combo.n + 1}X COMBO`); } else G.combo.n = 0;
   G.combo.last = shot; G.combo.t = 3;
   if (shot.includes('ramp') && G.lockLit && !G.multiball && !G.wizard) doLock();
   // multiball jackpots on ramps & orbits
   if (G.multiball && shot !== 'saucer') {
     const v = addScore(G.wizard ? 1000000 : G.jackpot);
-    G.jackpots++; Audio.S.jackpot(); flash(LIME, 0.4); shake(10);
+    G.jackpots++; Audio.S.jackpot(); flash(LIME, 0.4); shake(10); hitStop(24);
     callout(G.wizard ? 'CROWN SHOT' : '$JROK JACKPOT', fmt(v), LIME, 1.5);
     G.jackpot += 250000;
     if (!G.wizard && G.jackpots >= 3 && !G.superLit) { G.superLit = true; callout('SUPER JACKPOT LIT', 'SHOOT THE TRAP', LIME); }
@@ -682,7 +690,7 @@ const MODE_GOAL = [20, 4, 15, 5, 6], MODE_TIME = [30, 35, 35, 40, 45];
 function startMode(i) {
   const c = CHARS[i]; G.stats.modes = (G.stats.modes || 0) + 1;
   G.md = { id: i, t: MODE_TIME[i], prog: 0, goal: MODE_GOAL[i], hit: {} };
-  charPop(i, c.mode); callout(c.mode, c.desc.toUpperCase(), c.color, 2.4); Audio.S.mode(); flash(c.color, 0.35);
+  stickerCut(i, c.mode); callout(c.mode, c.desc.toUpperCase(), c.color, 2.4); Audio.S.mode(); flash(c.color, 0.35);
   if (i === 1) { G.ghost.t = 0; pickGhost(); }
   if (i === 2) { for (let k = 0; k < 6; k++) spawnRock(true); }
   if (i === 4) { addMultiballBalls(1); G.multiball = true; G.mbKind = 'smoke'; G.ballSave = Math.max(G.ballSave, 8); }
@@ -694,7 +702,8 @@ function modeProgress(n, x, y) {
     const v = addScore(2000000 + 500000 * G.done.filter(Boolean).length);
     G.stats.modesDone = (G.stats.modesDone || 0) + 1;
     G.done[md.id] = true; callout('MODE COMPLETE', `${CHARS[md.id].mode} · ${fmt(v)}`, CHARS[md.id].color, 2.4);
-    Audio.S.jackpot(); flash(CHARS[md.id].color, 0.5); shake(12); addJrok(15);
+    Audio.S.jackpot(); flash(CHARS[md.id].color, 0.5); shake(12); addJrok(15); hitStop(25);
+    stickerCut(md.id, 'MODE COMPLETE');
     endMode();
     if (G.done.every(Boolean)) startWizard();
   }
@@ -1228,6 +1237,7 @@ function goScores() { G.menuBoard = false; G.mode = 'scores'; G.modeT = 0; NET.t
 // ---------------------------------------------------------------- game flow
 function startGame() {
   Audio.init(); Audio.S.start(); netKick();
+  nudgeResetBall(); rivalReset(); FX.lights = []; FX.cut = null; HITSTOP.left = 0;
   newGameState(); G.mode = 'play'; G.modeT = 0; G.stats.games++;
   FX.callouts = []; FX.pops = [];
   startBall(true);
@@ -1237,7 +1247,7 @@ function startBall(first) {
   G.balls = []; serveBall(); G.ballSave = 10; G.ballStartScore = G.score; G.ballJrok = 0;
   G.level = 1; G.levelJrok = 0; G.bonusX = 1; G.storm = 0;
   G.skill.lane = Math.floor(Math.random() * 4); G.skill.t = 0;
-  plunge = { held: false, p: 0, auto: 0 }; G.stats.ballsPlayed++;
+  plunge = { held: false, p: 0, auto: 0 }; G.stats.ballsPlayed++; nudgeResetBall();
   if (!first) callout(`BALL ${G.ballNum}`, 'GET ON OR GET OFF', LIME, 1.6);
 }
 function drainBall(b) {
@@ -1323,11 +1333,12 @@ function update(dt) {
   if (G.mode !== 'play') return;
   // input → flippers
   const prevHeld = T.flippers.map(f => f.held);
-  T.flippers[0].held = keys.left || touch.left || (bot && botState.flip[0]);
-  T.flippers[1].held = keys.right || touch.right || (bot && botState.flip[1]);
+  T.flippers[0].held = !NUDGE.tilt && (keys.left || touch.left || (bot && botState.flip[0]));
+  T.flippers[1].held = !NUDGE.tilt && (keys.right || touch.right || (bot && botState.flip[1]));
   T.flippers.forEach(f => { if (f.held) f.lastHeld = G.time; });
   T.flippers.forEach((f, i) => { if (f.held && !prevHeld[i]) { Audio.S.flipper(i); if (!G.acid) { G.laneSpin++; rotateLanes(i === 0 ? -1 : 1); } } });
-  if (G.acid) { acidUpdate(dt); if (bot) botThink(dt); return; } // main table state is frozen while tripping
+  nudgeUpdate(dt);
+  if (G.acid) { acidUpdate(dt); if (bot) botThink(dt); rivalUpdate(); challengeUpdate(); return; } // main table state is frozen while tripping
   // plunger
   const pHeld = keys.plunge || touch.plunge || (bot && botState.plunge);
   if (pHeld) { plunge.held = true; plunge.p = Math.min(1, plunge.p + dt * 1.1); if (shooterBall()) Audio.S.spring(plunge.p); }
@@ -1377,6 +1388,7 @@ function update(dt) {
     serveBall();
   }
   if (G.score >= G.acidNext) tryAcid();
+  rivalUpdate(); challengeUpdate();
   if (bot) botThink(dt);
 }
 function rotateLanes(dir) { // lane change: flippers rotate lit H-O-O-D lanes
@@ -1495,6 +1507,7 @@ function buildStatic() {
   apron([[64, 912], [188, 984], [188, 1100], [64, 1100]], 'IN THE TRAP', 124, 1030, -0.0);
   apron([[496, 912], [372, 984], [372, 1100], [496, 1100]], 'WE TRUST', 436, 1030, 0.0);
   x2.save(); x2.font = `10px ${BODY}`; x2.fillStyle = 'rgba(217,210,182,0.45)'; x2.textAlign = 'center'; x2.fillText('HOODJUNKIES.WORLD', 122, 1062); x2.fillText('@HOOD_JUNKIES', 438, 1062); x2.restore();
+  bakeDepth(x2);
   // walls
   for (const s of T.segs) {
     if (s.draw === 'none' || s.draw === 'drop' || s.draw === 'punch' || s.draw === 'slingface') continue;
@@ -1548,9 +1561,10 @@ function insert(x, y, color, on, blink, size = 10, dir = -Math.PI / 2) {
   ctx.beginPath(); ctx.moveTo(0, -size * 1.4); ctx.lineTo(size, size * 0.6); ctx.lineTo(-size, size * 0.6); ctx.closePath(); ctx.fill();
   ctx.restore();
 }
-function drawTable() {
+function drawTable(dt) {
   ctx.drawImage(staticLayer, 0, HUD, LW, TH);
   const t = G.time;
+  drawRailSheen(); drawLights(dt || 0);
   // shot arrows: lit by modes / multiball / ghost
   for (const s of SHOTS) {
     const [x, y] = SHOT_POS[s]; let on = false, blink = false, col = LIME;
@@ -1653,6 +1667,7 @@ function drawTable() {
   ctx.restore();
   if (pb && G.mode === 'play' && !headless) { ctx.save(); ctx.font = `11px ${FONT}`; ctx.fillStyle = LIME; ctx.textAlign = 'center'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 6);
     ctx.translate(561, 930 + HUD); ctx.rotate(-Math.PI / 2); ctx.fillText('HOLD SPACE · LAUNCH', 0, 4); ctx.restore(); }
+  drawHeatHaze();
   drawFlippers();
   // ball save light
   if (G.ballSave > 0) { ctx.save(); ctx.font = `13px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.globalAlpha = G.ballSave < 3 ? (Math.sin(t * 16) > 0 ? 1 : 0.2) : 0.95;
@@ -1666,9 +1681,11 @@ function drawFlippers() {
     const nx = -sa, ny = ca;
     const shape = (pad) => { ctx.beginPath(); ctx.arc(x0, y0, f.r0 + pad, Math.atan2(ny, nx), Math.atan2(-ny, -nx)); ctx.arc(x1, y1, f.r1 + pad, Math.atan2(-ny, -nx), Math.atan2(ny, nx)); ctx.closePath(); };
     ctx.save();
+    ctx.save(); ctx.translate(4, 6); shape(1); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fill(); ctx.translate(2, 3); shape(4); ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fill(); ctx.restore();
     shape(f.held ? 7 : 4); ctx.fillStyle = hexA(LIME, f.held ? 0.35 : 0.15); ctx.fill();
     shape(2); ctx.fillStyle = INK; ctx.fill();
     shape(0); const fg = ctx.createLinearGradient(x0, y0 - 10, x0, y0 + 10); fg.addColorStop(0, '#e9ff8a'); fg.addColorStop(1, LIME_DIM); ctx.fillStyle = fg; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(x0 + ca * 10 - sa * -3, y0 + sa * 10 + ca * -3); ctx.lineTo(x1 - ca * 6 - sa * -2, y1 - sa * 6 + ca * -2); ctx.stroke();
     ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(x0, y0, 4, 0, Math.PI * 2); ctx.fill();
     ctx.font = `9px ${FONT}`; ctx.save(); ctx.translate((x0 + x1) / 2, (y0 + y1) / 2); ctx.rotate(f.side ? f.a - Math.PI : f.a); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = INK; ctx.fillText('JUNKIE', 0, 1); ctx.restore();
     ctx.restore();
@@ -1678,14 +1695,37 @@ function drawRamp(path, col) {
   ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   const tr = () => { ctx.beginPath(); path.forEach(([x, y], i) => { const yy = y + HUD; i ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); }); };
   ctx.globalAlpha = 0.22; ctx.strokeStyle = '#000'; ctx.lineWidth = 30; ctx.translate(6, 8); tr(); ctx.stroke(); ctx.translate(-6, -8);
+  ctx.globalAlpha = 0.3; ctx.strokeStyle = '#000'; ctx.lineWidth = 34; ctx.translate(9, 13); tr(); ctx.stroke(); ctx.translate(-9, -13);
   ctx.globalAlpha = 0.18; ctx.strokeStyle = col; ctx.lineWidth = 24; tr(); ctx.stroke();
   ctx.globalAlpha = 0.85; ctx.lineWidth = 2.5; if (!headless) { ctx.shadowColor = col; ctx.shadowBlur = 10; }
   ctx.setLineDash([]); ctx.save(); ctx.translate(-9, 0); tr(); ctx.stroke(); ctx.restore(); ctx.save(); ctx.translate(9, 0); tr(); ctx.stroke(); ctx.restore();
   ctx.globalAlpha = 0.6; ctx.lineWidth = 2; ctx.setLineDash([3, 14]); ctx.lineDashOffset = -G.time * 60; tr(); ctx.stroke();
   ctx.restore();
 }
+function drawMotionTrail(b, x, y, r) {
+  if (headless || b.state === 'held' || b.state === 'acidhold') return;
+  const mt = b.mtrail || (b.mtrail = []);
+  const last = mt[mt.length - 1];
+  if (!last || Math.hypot(last[0] - x, last[1] - y) > 1.5) mt.push([x, y]);
+  const sp = b.state === 'ramp' ? 1400 : Math.hypot(b.vx, b.vy);
+  const maxN = Math.round(clamp(4 + sp / 160, 4, VQ.q >= 1 ? 22 : 12)) + (G.multiball ? 4 : 0) + (G.acid ? 6 : 0);
+  while (mt.length > maxN) mt.shift();
+  if (mt.length < 2 || sp < 60) return;
+  const vivid = G.acid ? 1.35 : G.multiball ? 1.2 : 1;
+  const speedK = clamp(sp / 1800, 0.25, 1);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (let i = 1; i < mt.length; i++) {
+    const k = i / (mt.length - 1); // 0 tail → 1 head
+    ctx.strokeStyle = G.acid ? acidHue(i * 20, 65) : (G.multiball ? '#e6ff66' : LIME);
+    ctx.globalAlpha = Math.min(0.6, 0.42 * k * speedK * vivid);
+    ctx.lineWidth = r * (0.35 + 1.25 * k);
+    ctx.beginPath(); ctx.moveTo(mt[i - 1][0], mt[i - 1][1]); ctx.lineTo(mt[i][0], mt[i][1]); ctx.stroke();
+  }
+  ctx.restore();
+}
 function drawBall(b) {
   const x = b.x, y = b.y + HUD; const lift = b.state === 'ramp' ? 1.25 : 1; const r = b.r * lift;
+  drawMotionTrail(b, x, y, r);
   // aura trail by level (CCFF00 Power, Rasta, $JROK Storm)
   b.trail.push([x, y]); if (b.trail.length > 14) b.trail.shift();
   const lvl = G.level || 1;
@@ -1707,6 +1747,12 @@ function drawBall(b) {
   g.addColorStop(0, '#ffffff'); g.addColorStop(0.3, '#d8dde0'); g.addColorStop(0.75, '#6d7377'); g.addColorStop(1, '#2a2d2f');
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = 'rgba(204,255,0,0.5)'; ctx.lineWidth = 1; ctx.stroke();
+  // metallic specular: crisp highlight + soft reflected rim + directional shading on the lower-right
+  const sh = ctx.createRadialGradient(x + r * 0.35, y + r * 0.4, r * 0.1, x + r * 0.35, y + r * 0.4, r * 0.95);
+  sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(0,0,0,0.38)');
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip(); ctx.fillStyle = sh; ctx.fillRect(x - r, y - r, r * 2, r * 2); ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.beginPath(); ctx.ellipse(x - r * 0.36, y - r * 0.4, r * 0.26, r * 0.17, -0.7, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(204,255,0,0.35)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, r * 0.82, 0.35, 1.35); ctx.stroke();
   ctx.restore();
 }
 
@@ -1800,6 +1846,7 @@ function drawHUD() {
     else line = `JACKPOT POT ${fmt(G.jackpot)} · LOCKS ${G.locks}/2`;
     ctx.textAlign = 'left'; fitFont(ctx, line, 13, Wd - 20); ctx.fillStyle = col; ctx.fillText(line, X + 10, 116);
     if (bar >= 0) { ctx.fillStyle = '#1a1d17'; ctx.fillRect(X + 10, 124, Wd - 20, 8); ctx.fillStyle = col; ctx.fillRect(X + 10, 124, (Wd - 20) * clamp(bar, 0, 1), 8); }
+    else if (RIVAL.target || RIVAL.top) { /* rival pill occupies bottom-left; SOUND button occupies bottom-right */ }
     else { ctx.font = `11px ${BODY}`; ctx.fillStyle = '#8a9678'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `PIPES: ${G.pipes.gold ? 'GOLD 1.75×' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5×' : ''}` : 'IN THE TRAP, WE TRUST 💊💉', X + 10, 140); }
   } else {
     ctx.font = `26px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.fillText('HOOD JUNKIES', X + Wd / 2, 58);
@@ -1842,6 +1889,7 @@ function drawTitle() {
    'J-R-O-K lights lock (Trap or ramps) · 2 locks = JUNKIES ASSEMBLE multiball',
    'PUNCH IN x3 lights a Junkie mode at THE TRAP · H-O-O-D lanes load Pipes',
    'P pause · M mute · draining resets level & aura (just like pulling out)'].forEach((l, i) => { fitFont(ctx, l, 13, 520, BODY); ctx.fillText(l, LW / 2, HUD + 852 + TITLE_SHIFT.box + i * 21); });
+  if (CHAL.on) drawPill('CHALLENGE FROM ' + challengeBy() + ' · BEAT ' + fmt(CHAL.score), LW / 2, HUD + 436, PINK, 520);
   // HIGH SCORES button (drawn last so it sits above the lineup glows)
   drawMenuBtn(MENU_HS_BTN, 'HIGH SCORES', true);
   if (!isTouch) { ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#8a9678'; ctx.fillText('OR PRESS H', LW / 2, MENU_HS_BTN.y + MENU_HS_BTN.h + 16); }
@@ -1912,6 +1960,15 @@ function drawScores(title = 'THE BLOCK — TOP 10') {
   if (G.mode === 'scores') { ctx.font = `11px ${FONT}`; ctx.fillStyle = '#5f6955'; const ht = (isTouch ? 'TAP A TAB TO SWITCH BOARDS' : 'LEFT / RIGHT SWITCHES BOARDS') + (HANDLE_HITS.length ? ' · TAP AN @HANDLE TO OPEN X' : ''); fitFont(ctx, ht, 11, 520); ctx.fillText(ht, LW / 2, HUD + 872); }
   ctx.font = `15px ${FONT}`; ctx.fillStyle = '#8a9678';
   if (G.mode === 'scores' && G.lastScore) { fitFont(ctx, 'THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', 15, 520); ctx.fillText('THE HOOD KNOWS BOTH KINDS. IT ONLY RESPECTS ONE.', LW / 2, HUD + 920); }
+  if (CHAL.on && G.mode === 'scores' && !G.menuBoard && G.lastScore) {
+    const won = G.lastScore > CHAL.score; ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = won ? LIME : PINK;
+    const ct = won ? `CHALLENGE BEATEN · YOU PASSED ${challengeBy()} (${fmt(CHAL.score)})` : `CHALLENGE NOT BEATEN · ${challengeBy()} SET ${fmt(CHAL.score)}`;
+    fitFont(ctx, ct, 15, 520); ctx.fillText(ct, LW / 2, HUD + 896);
+  }
+  if (shareVisible()) {
+    const r = SHARE_BTN; ctx.fillStyle = '#050605'; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.strokeStyle = LIME; ctx.lineWidth = 2.5; ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.font = `20px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.fillText('SHARE ON X', r.x + r.w / 2, r.y + 27);
+  }
   if (G.mode === 'scores' && G.menuBoard) {
     drawMenuBtn(MENU_BACK_BTN, '◀ BACK', false);
     ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#5f6955'; ctx.fillText(isTouch ? 'BACK TO THE MAIN MENU' : 'ESC / BACKSPACE = BACK TO THE MAIN MENU', LW / 2, MENU_BACK_BTN.y + MENU_BACK_BTN.h + 18);
@@ -1952,7 +2009,11 @@ function frame(ts) {
   if (document.hidden) dt = 0;
   frameDt = dt;
   const p0 = performance.now();
-  if (G.mode === 'play') { acc += dt; let n = 0; while (acc >= TICK && n < 12) { update(TICK); acc -= TICK; n++; } if (n >= 12) acc = 0; }
+  vqFrame(dt);
+  if (HITSTOP.cool > 0) HITSTOP.cool -= dt;
+  let simDt = dt;
+  if (HITSTOP.left > 0) { HITSTOP.left -= dt; simDt = 0; } // micro hit-stop: simulation (and the balls) pause for ~20 ms
+  if (G.mode === 'play') { acc += simDt; let n = 0; while (acc >= TICK && n < 12) { update(TICK); acc -= TICK; n++; } if (n >= 12) acc = 0; }
   else { G.time += dt; acc = 0; tickScreens(dt); }
   const p1 = performance.now();
   render(dt);
@@ -1975,13 +2036,15 @@ function render(dt) {
   ctx.setTransform(sc, 0, 0, sc, 0, 0);
   // screen shake (playfield only)
   FX.shake = Math.max(0, FX.shake - dt * 40);
-  const sx = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0, sy = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0;
+  let sx = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0, sy = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0;
+  if (NUDGE.bump > 0) { sx += NUDGE.dir * -4 * NUDGE.bump; sy += (NUDGE.dir === 0 ? 4 : 2) * NUDGE.bump; }
   ctx.save(); ctx.translate(sx, sy);
-  if (G.acid) drawAcid(dt); else { drawTable(); if (G.acidFade > 0) drawAcidFade(dt); }
+  if (G.acid) drawAcid(dt); else { drawTable(dt); if (G.acidFade > 0) drawAcidFade(dt); }
   if (G.mode === 'play' || G.mode === 'bonus' || G.mode === 'paused') for (const b of G.balls) if (b.state !== 'gone') drawBall(b);
   if (G.acid) drawAcidTop(dt);
   if (G.mode === 'play' && !G.acid && Math.random() < 0.25) { const c = T.bumpers[Math.floor(Math.random() * 3)]; puff(c.x, c.y - 20, 'rgba(160,255,60,', 1); }
   drawFX(dt);
+  drawCut(dt); drawNudgeFX(); drawComboMeter();
   ctx.restore();
   if (FX.flash > 0) { ctx.save(); ctx.globalAlpha = FX.flash; ctx.fillStyle = FX.flashColor; ctx.globalCompositeOperation = 'lighter'; ctx.fillRect(0, HUD, LW, TH); ctx.restore(); FX.flash = Math.max(0, FX.flash - dt * 1.6); }
   // vignette
@@ -1996,6 +2059,7 @@ function render(dt) {
   if (G.mode === 'paused') { ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.7)'; ctx.fillRect(0, HUD, LW, TH); ctx.textAlign = 'center'; graffiti(ctx, 'PAUSED', LW / 2, HUD + 480, 70, -0.05, LIME, 1, 4, seeded(2)); ctx.font = `16px ${FONT}`; ctx.fillStyle = PAPER; ctx.fillText('THE HOOD DON\'T SLEEP — PRESS P', LW / 2, HUD + 540); ctx.restore(); }
   if (G.mode === 'loading') { ctx.fillStyle = LIME; ctx.font = `24px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('FIRING THE BURNERS…', LW / 2, LH / 2); }
   drawHUD();
+  drawRivalHud(); drawChallengeHud();
 }
 
 // ---------------------------------------------------------------- input
@@ -2026,6 +2090,8 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   Audio.init();
   if (e.code === 'KeyM') { Audio.toggleMute(); return; }
+  if (G.mode === 'play' && (e.code === 'ArrowUp' || e.code === 'KeyN')) { doNudge(0); return; }
+  if (G.mode === 'play' && (e.code === 'Comma' || e.code === 'Period')) { doNudge(e.code === 'Comma' ? -1 : 1); return; }
   if (G.mode === 'initials') {
     if (k === 'left') initialsInput('left'); else if (k === 'right') initialsInput('right');
     else if (k === 'plunge') initialsInput('ok'); else if (e.code === 'Backspace') initialsInput('back');
@@ -2067,26 +2133,21 @@ function onPointerDown(x, y, id) {
   if (G.mode === 'paused') { G.mode = 'play'; return; }
   if (G.mode === 'title' && inRect(MENU_HS_BTN, x, y)) { openMenuScores(); return; }
   if (G.mode === 'scores' && G.menuBoard && inRect(MENU_BACK_BTN, x, y)) { closeMenuScores(); return; }
+  if (shareVisible() && inRect(SHARE_BTN, x, y)) { openShare(); return; } // never restarts the game
   if (G.mode === 'scores') { const t = tabHit(x, y); if (t >= 0) { if (t !== NET.tab) { NET.tab = t; G.modeT = Math.min(G.modeT, 1); Audio.S.tick(); } return; } }
   if (anyStart()) return;
-  if (G.mode === 'play') { activeTouches.set(id, zoneFor(x, y)); refreshTouch(); }
+  if (G.mode === 'play') { const nz = nudgeZone(x, y); if (nz !== null && !inShooter({ x })) { doNudge(nz); return; } activeTouches.set(id, zoneFor(x, y)); refreshTouch(); }
 }
 canvas.addEventListener('touchstart', e => { Audio.gesture(true); e.preventDefault(); isTouch = true; for (const t of e.changedTouches) { const [x, y] = toLogical(t); onPointerDown(x, y, t.identifier); } }, { passive: false });
 const endT = e => { if (e.type === 'touchend') Audio.gesture(true); e.preventDefault(); for (const t of e.changedTouches) { activeTouches.delete(t.identifier); if (pendingLink && pendingLink.id === t.identifier) { const [x, y] = toLogical(t), h = pendingLink.h; pendingLink = null; if (e.type === 'touchend' && handleHit(x, y) === h) openX(h); } } refreshTouch(); };
 canvas.addEventListener('touchend', endT, { passive: false }); canvas.addEventListener('touchcancel', endT, { passive: false });
 canvas.addEventListener('mousedown', e => { if (isTouch && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return; const [x, y] = toLogical(e); onPointerDown(x, y, 'mouse'); });
 window.addEventListener('mouseup', e => { activeTouches.delete('mouse'); refreshTouch(); if (pendingLink && pendingLink.id === 'mouse') { const h = pendingLink.h; pendingLink = null; const [x, y] = toLogical(e); if (handleHit(x, y) === h) openX(h); } });
-canvas.addEventListener('mousemove', e => { const [x, y] = toLogical(e); const c = handleHit(x, y) || (G.mode === 'title' && inRect(MENU_HS_BTN, x, y)) || (G.mode === 'scores' && G.menuBoard && inRect(MENU_BACK_BTN, x, y)) ? 'pointer' : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c; });
+canvas.addEventListener('mousemove', e => { const [x, y] = toLogical(e); const c = handleHit(x, y) || (G.mode === 'title' && inRect(MENU_HS_BTN, x, y)) || (G.mode === 'scores' && G.menuBoard && inRect(MENU_BACK_BTN, x, y)) || (shareVisible() && inRect(SHARE_BTN, x, y)) ? 'pointer' : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c; });
 window.addEventListener('resize', () => { resize(); placeHandleUI(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.mode === 'play') G.mode = 'paused'; });
 
 // ---------------------------------------------------------------- boot + debug/test API
-buildTable(); buildAcid();
-HS = loadScores(); NET.pend = loadPending().length;
-newGameState();
-Audio.startSynth();
-loadAssets().then(() => { resize(); G.mode = 'title'; G.modeT = 0; });
-requestAnimationFrame(frame);
 
 window.HJ = {
   G, T, FX, CHARS, PROF, IMG, Audio,
@@ -2111,5 +2172,303 @@ window.HJ = {
   openMenuScores, closeMenuScores, menuButtons: { hs: MENU_HS_BTN, back: MENU_BACK_BTN },
   beginInitials() { G.mode = 'initials'; G.modeT = 1; INIT.letters = [0, 0, 0]; INIT.pos = 0; },
   get mode() { return G.mode; }, set mode(m) { G.mode = m; },
+  get V2() { return { NUDGE, RIVAL, CHAL, VQ, HITSTOP, FX, doNudge, nudgeZone, parseChallenge, shareUrl, shareLink, rivalNext, rivalLabel, stickerCut, comboMult, SHARE_BTN, shareVisible, lightPool }; },
 };
+
+// ==================================================================== V2 UPGRADES
+// 1 dynamic lighting / trails / hit juice · 2 cabinet depth & materials · 3 cradle, tip control, nudge & tilt
+// 4 next-rival HUD + ?beat= challenges + Share on X · 5 character cut-ins + combo meter.  Render/FX never change the rules.
+
+// ---- quality tier for the new effects (2 desktop, 1 touch, drops to 0 if frames run slow; reduced-motion → calmer)
+const VQ = { q: 2, reduce: false, slowT: 0, inited: false };
+function vqInit() { if (VQ.inited) return; VQ.inited = true; VQ.reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); VQ.q = isTouch ? 1 : 2; }
+function vqFrame(dt) { vqInit(); if (dt > 0.034) VQ.slowT += dt; else VQ.slowT = Math.max(0, VQ.slowT - dt * 0.5); if (VQ.slowT > 1.5 && VQ.q > 0) { VQ.q--; VQ.slowT = 0; } }
+
+// ---- 1. light pools (local, smoothly decaying; never full-screen, never faster than 3 Hz)
+FX.lights = [];
+function lightPool(x, y, color, r, a, dur) {
+  if (headless) return;
+  for (const l of FX.lights) if (Math.abs(l.x - x) < 4 && Math.abs(l.y - y) < 4 && l.c === color) { l.a = Math.min(1, Math.max(l.a * (1 - l.t / l.dur), a)); l.t = 0; l.r = Math.max(l.r, r); return; }
+  FX.lights.push({ x, y, c: color, r, a, t: 0, dur }); if (FX.lights.length > 14) FX.lights.shift();
+}
+function drawLights(dt) {
+  if (!FX.lights.length) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const l of FX.lights) { l.t += dt; const k = 1 - l.t / l.dur; if (k <= 0) continue; const e = k * k; glowAt(l.c, l.x, l.y + HUD, l.r * (1 + (1 - k) * 0.35), l.a * e); }
+  ctx.restore();
+  FX.lights = FX.lights.filter(l => l.t < l.dur);
+}
+const AMBER = '#ff9a1f';
+
+// ---- 1. hit-stop: a ~20 ms freeze of the simulation (visuals + physics) on big hits. Never during the acid trip.
+const HITSTOP = { left: 0, cool: 0, count: 0 };
+function hitStop(ms) { if (headless || G.acid || VQ.reduce) return; if (HITSTOP.cool > 0) return; HITSTOP.left = Math.max(HITSTOP.left, clamp(ms, 18, 25) / 1000); HITSTOP.cool = 0.35; HITSTOP.count++; }
+
+// ---- 2. cabinet depth: baked drop shadows under rails/guides/ramps/slings (static layer) + brushed-metal sheen on rails
+function bakeDepth(x2) {
+  x2.save();
+  for (const s of T.segs) {
+    if (s.draw === 'none' || s.draw === 'slingface') continue;
+    x2.save(); x2.lineCap = 'round';
+    x2.strokeStyle = 'rgba(0,0,0,0.42)'; x2.lineWidth = s.r * 2 + 5;
+    x2.beginPath(); x2.moveTo(s.ax + 4, s.ay + 6); x2.lineTo(s.bx + 4, s.by + 6); x2.stroke();
+    x2.strokeStyle = 'rgba(0,0,0,0.22)'; x2.lineWidth = s.r * 2 + 12;
+    x2.beginPath(); x2.moveTo(s.ax + 6, s.ay + 9); x2.lineTo(s.bx + 6, s.by + 9); x2.stroke();
+    x2.restore();
+  }
+  // slingshot bodies + drop/punch plastics
+  [[[100, 792], [100, 876], [164, 922]], [[460, 792], [460, 876], [396, 922]]].forEach(p => {
+    x2.save(); x2.translate(5, 7); x2.beginPath(); x2.moveTo(...p[0]); x2.lineTo(...p[1]); x2.lineTo(...p[2]); x2.closePath();
+    x2.fillStyle = 'rgba(0,0,0,0.45)'; x2.fill(); x2.restore();
+  });
+  x2.restore();
+}
+function drawRailSheen() {
+  ctx.save(); ctx.lineCap = 'round';
+  for (const s of T.segs) {
+    if (!(s.draw === 'rail' || s.draw === 'guide' || s.draw === 'arc')) continue;
+    // brushed sheen: a thin bright line offset toward the light (upper-left), plus sparse fine grain ticks
+    ctx.strokeStyle = 'rgba(235,245,220,0.42)'; ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(s.ax - 1.2, s.ay + HUD - 1.4); ctx.lineTo(s.bx - 1.2, s.by + HUD - 1.4); ctx.stroke();
+    if (VQ.q >= 1 && s.len > 40) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 0.8;
+      const n = Math.floor(s.len / 22);
+      for (let i = 1; i < n; i++) { const t = i / n, x = lerp(s.ax, s.bx, t), y = lerp(s.ay, s.by, t) + HUD; ctx.beginPath(); ctx.moveTo(x - s.ty * s.r * 0.6, y + s.tx * s.r * 0.6); ctx.lineTo(x + s.ty * s.r * 0.6, y - s.tx * s.r * 0.6); ctx.stroke(); }
+    }
+  }
+  ctx.restore();
+}
+// heat haze over the stove burners while cooking (lit mode / level 2+ / recent hits): slow rising translucent wisps
+function drawHeatHaze() {
+  if (VQ.q < 1 || VQ.reduce || headless) return;
+  const t = G.time;
+  ctx.save();
+  T.bumpers.forEach((c, i) => {
+    const heat = (G.md ? 1 : 0) + (G.level >= 2 ? 0.6 : 0) + (G.storm > 0 ? 0.6 : 0) + c.flash * 0.8 + 0.35;
+    const a = Math.min(0.16, 0.05 * heat);
+    for (let k = 0; k < 3; k++) {
+      const ph = (t * 0.55 + k / 3 + i * 0.21) % 1, y = c.y + HUD - 10 - ph * 62, x = c.x + Math.sin(t * 2.2 + k * 2.1 + i) * 7;
+      const w = 16 + ph * 18, h = 7 + ph * 6;
+      ctx.globalAlpha = a * Math.sin(ph * Math.PI);
+      ctx.drawImage(glow('haze', 'rgba(220,255,170,0.9)', 'rgba(220,255,170,0)'), x - w, y - h, w * 2, h * 2);
+    }
+  });
+  ctx.restore();
+}
+
+// ---- 3. nudge + tilt
+const NUDGE = { cd: 0, warn: 0, warnT: 0, tilt: false, bump: 0, dir: 0, count: 0, tiltCount: 0 };
+function nudgeFlippersOff() { return NUDGE.tilt; }
+function doNudge(dir) { // dir -1 = from the left (ball pushed right), +1 = from the right, 0 = up
+  if (G.mode !== 'play' || G.acid || NUDGE.tilt) return false;
+  if (NUDGE.cd > 0) return false;
+  NUDGE.cd = 0.45; NUDGE.count++;
+  NUDGE.bump = 1; NUDGE.dir = dir;
+  NUDGE.warn++; NUDGE.warnT = 3.5;
+  if (NUDGE.warn >= 3) {
+    NUDGE.tilt = true; NUDGE.tiltCount++; G.stats.tilts = (G.stats.tilts || 0) + 1;
+    G.ballSave = 0; // tilted ball drains cleanly to end the current ball
+    callout('TILT!', 'TOO ROUGH · FLIPPERS DEAD UNTIL THE BALL DRAINS', DANGER, 2.2); Audio.S.drain(); shake(10);
+  } else {
+    callout('WARNING ' + NUDGE.warn + '/2', 'EASY ON THE TABLE', GOLD, 1.0); Audio.S.tick(); shake(5);
+    for (const b of G.balls) {
+      if (b.state !== 'play' || (inShooter(b) && b.y > 330)) continue;
+      const ix = dir === 0 ? rand(-60, 60) : -dir * 230, iy = dir === 0 ? -170 : -90;
+      b.vx += ix; b.vy += iy;
+      const sp = Math.hypot(b.vx, b.vy); if (sp > MAX_SPEED) { b.vx *= MAX_SPEED / sp; b.vy *= MAX_SPEED / sp; }
+    }
+  }
+  G.stats.nudges = (G.stats.nudges || 0) + 1;
+  return true;
+}
+function nudgeUpdate(dt) {
+  if (NUDGE.cd > 0) NUDGE.cd -= dt;
+  if (NUDGE.bump > 0) NUDGE.bump = Math.max(0, NUDGE.bump - dt * 5);
+  if (NUDGE.warnT > 0) { NUDGE.warnT -= dt; if (NUDGE.warnT <= 0 && !NUDGE.tilt) NUDGE.warn = 0; }
+}
+function nudgeResetBall() { NUDGE.tilt = false; NUDGE.warn = 0; NUDGE.warnT = 0; NUDGE.cd = 0; }
+function drawNudgeFX() {
+  if (G.mode !== 'play' && G.mode !== 'paused') return;
+  if (NUDGE.bump > 0 && !G.acid) { // table bump: a quick edge flash on the nudged side
+    ctx.save(); ctx.globalAlpha = NUDGE.bump * 0.35; ctx.globalCompositeOperation = 'lighter';
+    const x = NUDGE.dir < 0 ? 20 : NUDGE.dir > 0 ? LW - 20 : LW / 2;
+    glowAt(GOLD, x, HUD + 520, 120, NUDGE.bump * 0.5); ctx.restore();
+  }
+  if (isTouch && G.mode === 'play' && !NUDGE.tilt) {
+    ctx.save(); ctx.font = `10px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#8a9678'; ctx.globalAlpha = 0.45;
+    ctx.fillText('NUDGE', 60, HUD + 372); ctx.fillText('NUDGE', 512, HUD + 372); ctx.restore();
+  }
+  if (NUDGE.tilt) {
+    ctx.save(); ctx.font = `30px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = DANGER; ctx.globalAlpha = 0.75 + 0.25 * Math.sin(G.time * 6);
+    if (!headless) { ctx.shadowColor = DANGER; ctx.shadowBlur = 14; } ctx.fillText('TILT', 280, HUD + 880); ctx.restore();
+  } else if (NUDGE.warn > 0 && G.mode === 'play') {
+    ctx.save(); ctx.font = `12px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = GOLD; ctx.fillText('TILT WARNING ' + NUDGE.warn + '/2', 280, HUD + 880); ctx.restore();
+  }
+}
+// mobile nudge zones: upper-left / upper-right of the playfield (below the HUD, above the flipper halves, clear of the shooter lane)
+function nudgeZone(x, y) {
+  if (y < HUD + 190 || y > HUD + 560) return null;
+  if (x >= 22 && x <= 100) return -1;
+  if (x >= 484 && x <= 538) return 1;
+  return null;
+}
+
+// ---- 3. flipper cradle damping + tip control
+function flipperFeel(b, f, t, nx, ny) {
+  const sp = Math.hypot(b.vx, b.vy);
+  const up = Math.abs(f.a - f.up) < 0.03;
+  // cradle: held up, ball resting on the upper face in the inner (crotch) part of the flipper, slow/medium speed
+  if (f.held && up && ny < -0.3 && t < 0.62 && sp < 520) {
+    const k = 0.90; b.vx *= k; b.vy *= k;
+    if (Math.hypot(b.vx, b.vy) < 14) { b.vx = 0; b.vy = 0; }
+    b.cradleHold = G.time;
+  }
+  // tip control: a moving flipper striking with its outer third sends the ball up toward the lanes/ramps on that side
+  const movingUp = f.held && Math.abs(f.w) > 2;
+  if (movingUp && t > 0.66 && ny < 0.2 && sp > 300) {
+    const tipx = f.side === 0 ? 0.20 : -0.20; // slight outward lean toward the same-side ramp/orbit
+    const want = Math.atan2(-1, tipx), cur = Math.atan2(b.vy, b.vx);
+    let d = want - cur; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+    if (Math.abs(d) < 0.9 && b.vy < 0) { const na = cur + d * 0.22; b.vx = Math.cos(na) * sp; b.vy = Math.sin(na) * sp; }
+  }
+}
+
+// ---- 4. next-rival HUD + challenges + share
+function shortScore(n) { n = Math.floor(n); if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 1 : 2).replace(/\.?0+$/, '') + 'M'; if (n >= 1e4) return (n / 1e3).toFixed(0) + 'K'; return fmt(n); }
+function rivalRows() {
+  const a = NET.boards.alltime;
+  if (netOn() && NET.ok !== false && a && a.rows.length) return { src: 'online', rows: a.rows };
+  return { src: 'local', rows: HS };
+}
+const RIVAL = { target: null, top: false, passed: 0 };
+function rivalLabel(r) { const h = cleanHandle(r[3]); return h ? '@' + h.toUpperCase() : (cleanName(r[0], 10) || '???'); }
+function rivalNext(score) { // lowest-ranked row strictly above score
+  const rows = rivalRows().rows.filter(r => Array.isArray(r) && typeof r[1] === 'number');
+  let best = null; for (const r of rows) if (r[1] > score && (!best || r[1] < best[1])) best = r;
+  return best;
+}
+function rivalUpdate() {
+  if (G.mode !== 'play' && G.mode !== 'bonus') return;
+  const rows = rivalRows().rows;
+  if (!rows.length) { RIVAL.target = null; return; }
+  if (RIVAL.target && G.score > RIVAL.target[1]) {
+    const passed = RIVAL.target; RIVAL.passed++;
+    const nx = rivalNext(G.score);
+    callout('PASSED ' + rivalLabel(passed) + '!', nx ? 'NEXT: ' + rivalLabel(nx) + ' · ' + shortScore(nx[1]) : '#1 HIGH SCORE!', GOLD, 1.8);
+    Audio.S.levelup(); burst(300, 40, GOLD, 14, 200);
+    RIVAL.target = nx; RIVAL.top = !nx;
+    if (!nx) callout('#1 HIGH SCORE!', 'KING OF THE JUNKIES', GOLD, 2.2);
+    return;
+  }
+  if (!RIVAL.target && !RIVAL.top) { RIVAL.target = rivalNext(G.score); RIVAL.top = !RIVAL.target && rows.some(r => r[1] <= G.score); }
+  else if (RIVAL.target && !rows.includes(RIVAL.target)) { RIVAL.target = rivalNext(G.score); }
+}
+function rivalReset() { RIVAL.target = null; RIVAL.top = false; RIVAL.passed = 0; CHAL.beaten = false; CHAL.announced = false; }
+// ?beat=<score>&by=<NAME_OR_HANDLE>
+const CHAL = { on: false, score: 0, by: '', beaten: false, announced: false };
+function parseChallenge(search) {
+  try {
+    const q = new URLSearchParams(search || '');
+    if (!q.has('beat')) return null;
+    const beat = q.get('beat') || '';
+    if (!/^[0-9]{1,9}$/.test(beat)) return null;
+    const score = parseInt(beat, 10); if (!(score > 0)) return null;
+    let by = q.has('by') ? (q.get('by') || '') : '';
+    by = by.trim().replace(/^@+/, '').toUpperCase();
+    if (by && !/^[A-Z0-9_]{1,15}$/.test(by)) by = '';
+    return { score, by: by || 'A JUNKIE' };
+  } catch (e) { return null; }
+}
+function loadChallenge() { const c = parseChallenge(location.search); if (c) { CHAL.on = true; CHAL.score = c.score; CHAL.by = c.by; } }
+function challengeBy() { return /^[A-Z0-9_]{1,15}$/.test(CHAL.by) && CHAL.by !== 'A JUNKIE' ? '@' + CHAL.by : CHAL.by; }
+function challengeUpdate() {
+  if (!CHAL.on || CHAL.beaten || (G.mode !== 'play' && G.mode !== 'bonus')) return;
+  if (G.score > CHAL.score) { CHAL.beaten = true; callout('CHALLENGE BEATEN!', 'YOU PASSED ' + challengeBy() + ' · ' + shortScore(CHAL.score), LIME, 2.2); Audio.S.jackpot(); }
+}
+function challengeText() { return 'BEAT ' + challengeBy() + ' · ' + shortScore(CHAL.score); }
+const GAME_URL = 'https://0gbe.github.io/hood-junkies-pinball/';
+function shareWho() { const h = storedHandle(); if (h) return h.toUpperCase(); return (INIT.name && Math.floor(G.lastScore || 0) === INIT.score ? cleanName(INIT.name, 10) : '') || 'A_JUNKIE'; }
+function shareLink(score, who) {
+  score = Math.floor(score); who = String(who || '').toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 15) || 'A_JUNKIE';
+  return GAME_URL + '?beat=' + score + '&by=' + who;
+}
+function shareUrl() {
+  const score = Math.floor(G.lastScore || 0), who = shareWho();
+  const text = 'I scored ' + fmt(score) + ' on HOOD JUNKIES PINBALL 💊💉 In the trap we trust. Beat my score:';
+  return 'https://x.com/intent/post?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent(shareLink(score, who));
+}
+const SHARE_BTN = { x: 190, y: HUD + 976, w: 220, h: 42 };
+function shareVisible() { return G.mode === 'scores' && !G.menuBoard && G.lastScore > 0 && G.modeT > 0.3; }
+function openShare() { const u = shareUrl(); try { const w = window.open(u, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; } catch (e) {} }
+function drawPill(text, cx, y, color, maxW) {
+  ctx.save(); ctx.font = `12px ${FONT}`; let fs = 12; const w0 = ctx.measureText(text).width; if (w0 > maxW - 20) { fs = Math.max(8, Math.floor(12 * (maxW - 20) / w0)); ctx.font = `${fs}px ${FONT}`; }
+  const w = ctx.measureText(text).width + 20, x = cx - w / 2;
+  ctx.fillStyle = 'rgba(5,6,5,0.82)'; ctx.fillRect(x, y, w, 20); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.strokeRect(x, y, w, 20);
+  ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, cx, y + 10.5); ctx.restore();
+}
+function drawRivalHud() {
+  if (!(G.mode === 'play' || G.mode === 'bonus' || G.mode === 'paused')) return;
+  let txt, col = GOLD;
+  if (RIVAL.target) txt = 'NEXT: ' + rivalLabel(RIVAL.target) + ' · ' + shortScore(RIVAL.target[1]);
+  else if (RIVAL.top) txt = '#1 HIGH SCORE!';
+  else return;
+  // slim pill along the bottom edge of the HUD panel (clear of the score, ball count and SOUND button)
+  ctx.save(); ctx.font = `11px ${FONT}`; const w = Math.min(250, ctx.measureText(txt).width + 16);
+  const x = 164 + 10, y = 133;
+  ctx.fillStyle = 'rgba(5,6,5,0.9)'; ctx.fillRect(x, y, w, 16); ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x, y, w, 16);
+  ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; fitFont(ctx, txt, 11, w - 8); ctx.fillText(txt, x + w / 2, y + 8.5); ctx.restore();
+}
+function drawChallengeHud() {
+  if (!CHAL.on) return;
+  if (G.mode === 'play' || G.mode === 'bonus' || G.mode === 'paused') drawPill((CHAL.beaten ? 'BEATEN: ' : 'CHALLENGE: ') + challengeText(), 300, HUD + 8, CHAL.beaten ? LIME : PINK, 330);
+}
+
+// ---- 5. combo meter + sticker cut-ins
+FX.cut = null;
+function stickerCut(i, label) {
+  if (headless) return;
+  FX.cut = { i, label, t: 0, dur: 1.8, side: i % 2 };
+}
+function drawCut(dt) {
+  const c = FX.cut; if (!c) return;
+  c.t += dt; if (c.t >= c.dur) { FX.cut = null; return; }
+  const img = IMG['cut' + c.i] || IMG['p' + c.i]; if (!img) return;
+  const k = c.t / c.dur, col = CHARS[c.i].color;
+  const ease = k < 0.12 ? 1 - Math.pow(1 - k / 0.12, 3) : k > 0.86 ? 1 - (k - 0.86) / 0.14 : 1;
+  const s = 150, y = HUD + 560;
+  const xEnd = c.side ? LW - s - 26 : 26, x = c.side ? lerp(LW + 10, xEnd, ease) : lerp(-s - 10, xEnd, ease);
+  ctx.save(); ctx.globalAlpha = clamp(ease * 1.1, 0, 1); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(c.side ? 0.06 : -0.06);
+  // sticker: white border slab + drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(-s / 2 + 6, -s / 2 + 8, s + 8, s + 30);
+  ctx.fillStyle = '#f1ecd8'; ctx.fillRect(-s / 2 - 6, -s / 2 - 6, s + 12, s + 36);
+  ctx.fillStyle = '#0b0d09'; ctx.fillRect(-s / 2, -s / 2, s, s);
+  ctx.drawImage(img, -s / 2, -s / 2, s, s);
+  ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.strokeRect(-s / 2, -s / 2, s, s);
+  ctx.font = `14px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#0b0d09';
+  fitFont(ctx, c.label, 14, s + 4, FONT); ctx.fillText(c.label, 0, s / 2 + 15);
+  ctx.restore();
+}
+function comboMult() { return G.combo && G.combo.t > 0 ? G.combo.n + 1 : 1; }
+function drawComboMeter() {
+  if (!(G.mode === 'play' || G.mode === 'paused') || G.acid) return;
+  const m = comboMult(); if (m < 2) return;
+  const w = 150, h = 10, x = 300 - w / 2, y = HUD + 905;
+  const frac = clamp(G.combo.t / 3, 0, 1), col = m >= 4 ? PINK : m >= 3 ? GOLD : CYAN;
+  ctx.save();
+  ctx.fillStyle = 'rgba(5,6,5,0.8)'; ctx.fillRect(x - 4, y - 24, w + 8, 40);
+  ctx.font = `18px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = col; if (!headless) { ctx.shadowColor = col; ctx.shadowBlur = 10 + 4 * Math.sin(G.time * 8); }
+  ctx.fillText(m + 'X COMBO', 300, y - 6); ctx.shadowBlur = 0;
+  ctx.fillStyle = '#1a1d17'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = col; if (!headless) { ctx.shadowColor = col; ctx.shadowBlur = 8; } ctx.fillRect(x, y, w * frac, h);
+  ctx.restore();
+}
+
+// boot (after all feature blocks are initialised)
+buildTable(); buildAcid();
+HS = loadScores(); NET.pend = loadPending().length;
+newGameState();
+Audio.startSynth();
+loadChallenge();
+loadAssets().then(() => { resize(); G.mode = 'title'; G.modeT = 0; });
+requestAnimationFrame(frame);
 })();
