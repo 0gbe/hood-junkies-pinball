@@ -154,7 +154,80 @@ function squelch(note, dur, cutHi, cutLo, Q, drive, slideFrom, R, ctime) { // TB
 }
 const PHRYG = [0, 1, 4, 5, 7, 8, 10, 12, 13, 16, 17, 19, 20, 22, 24];
 
-function fin(chs, peak, tailFade) { // normalise to `peak`, kill DC + click at the ends
+
+function warmTilt(chs, cutHz) { // gentle 1-pole low-pass to tame shrill high-frequency harshness
+  const a = 1 - Math.exp(-TAU * (cutHz || 5400) / SR);
+  for (const c of chs) { let y = 0; for (let i = 0; i < c.length; i++) { y += a * (c[i] - y); c[i] = y; } }
+  return chs;
+}
+function lighterFlick(dst, t0, R, amp) { // metallic flint wheel grind + spark snap + brief warm butane flame fwoomp
+  const a = amp == null ? 0.9 : amp;
+  // 3 rapid flint-wheel serration ticks (8ms apart)
+  for (let k = 0; k < 3; k++) {
+    const tk = t0 + k * 0.009 + R() * 0.002;
+    noiseBurst(dst, tk, 0.011, 0.65 * a, 3200 + k * 420 + R() * 300, 1.3, 1, R, 0.003);
+    modal(dst, tk, [[2800 + R() * 500, 0.009, 0.42 * a], [4600 + R() * 400, 0.006, 0.22 * a]]);
+  }
+  // crisp striker latch click
+  modal(dst, t0 + 0.028, [[1450 + R() * 180, 0.016, 0.55 * a], [3600, 0.008, 0.25 * a]]);
+  // warm butane flame ignition "fwoomp" (filtered noise sweeping low-mid)
+  const f = SVF(), i0 = Math.round((t0 + 0.032) * SR), i1 = Math.min(dst.length, i0 + Math.round(0.24 * SR));
+  for (let i = i0; i < i1; i++) {
+    const tt = (i - i0) / SR;
+    const fc = 360 + 620 * Math.sin(Math.min(1, tt / 0.12) * Math.PI) + 140;
+    const env = sm(tt / 0.018) * Math.exp(-tt / 0.085);
+    dst[i] += f(R() * 2 - 1, fc, 0.9, 1) * 0.68 * a * env;
+  }
+}
+function bongRumble(dst, t0, dur, R, amp, pitch) { // deep glass water-pipe bubbling rumble
+  const a = amp == null ? 0.85 : amp, p = pitch || 1;
+  const i0 = Math.round(t0 * SR), i1 = Math.min(dst.length, i0 + Math.round(dur * SR));
+  const fGlass = SVF(), fSub = SVF();
+  // schedule discrete water bubbles across the pull
+  const bubbles = [];
+  let bt = 0.015;
+  while (bt < dur - 0.06) {
+    bubbles.push({ t: bt, f0: (170 + R() * 140) * p, f1: (360 + R() * 240) * p, w: 0.028 + R() * 0.022, g: 0.45 + R() * 0.45 });
+    bt += 0.032 + R() * 0.036;
+  }
+  for (let i = i0; i < i1; i++) {
+    const tt = (i - i0) / SR;
+    const env = sm(tt / 0.04) * sm((dur - tt) / 0.11);
+    // warm low-end airflow + glass chamber resonance
+    const air = R() * 2 - 1;
+    const lowRumble = fSub(air, 135 * p, 1.8, 0) * 0.65;
+    const chamber = fGlass(air, (265 + 45 * Math.sin(TAU * 13 * tt)) * p, 2.6, 1) * 0.35;
+    // bubbling water bloop modulation
+    let bub = 0;
+    for (let k = 0; k < bubbles.length; k++) {
+      const b = bubbles[k], dt = tt - b.t;
+      if (dt > 0 && dt < b.w) {
+        const u = dt / b.w;
+        const fq = b.f0 + (b.f1 - b.f0) * u * u;
+        bub += Math.sin(TAU * fq * dt) * Math.sin(Math.PI * u) * b.g;
+      }
+    }
+    dst[i] += sat((lowRumble + chamber + bub * 0.55) * a * env, 1.35);
+  }
+}
+function sprayCan(dst, t0, dur, R, amp) { // metal ball-bearing rattle + smooth aerosol hiss
+  const a = amp == null ? 0.8 : amp;
+  let tk = t0;
+  for (let k = 0; k < 4; k++) {
+    modal(dst, tk, [[1950 + R() * 750, 0.012, 0.42 * a], [3350 + R() * 600, 0.008, 0.22 * a]]);
+    tk += 0.038 + R() * 0.02;
+  }
+  const f = SVF(), i0 = Math.round((t0 + 0.07) * SR), i1 = Math.min(dst.length, i0 + Math.round(Math.max(0.08, dur - 0.07) * SR));
+  const hDur = (i1 - i0) / SR;
+  for (let i = i0; i < i1; i++) {
+    const tt = (i - i0) / SR;
+    const env = sm(tt / 0.015) * sm((hDur - tt) / 0.06);
+    dst[i] += f(R() * 2 - 1, 3600 + 800 * Math.sin(TAU * 2.5 * tt), 0.9, 1) * 0.52 * a * env;
+  }
+}
+
+function fin(chs, peak, tailFade) { // v6: warm tilt + toned-down normalise to `peak`, kill DC + click at the ends
+  warmTilt(chs, 5600); peak = Math.max(0.28, peak * 0.78);
   let pk = 0; for (const c of chs) for (let i = 0; i < c.length; i++) { const v = c[i]; if (!isFinite(v)) c[i] = 0; else if (Math.abs(v) > pk) pk = Math.abs(v); }
   for (const c of chs) hpDC(c, 22); pk = 0; for (const c of chs) for (let i = 0; i < c.length; i++) if (Math.abs(c[i]) > pk) pk = Math.abs(c[i]);
   const g = pk > 0 ? peak / pk : 0, fo = Math.min(Math.round((tailFade || 0.02) * SR), chs[0].length >> 1);
@@ -188,11 +261,11 @@ def('sling', 'main', 8, 0.9, (v, R) => { // short chirp scratch + rubber snap + 
   noiseBurst(big, 0, 0.025, 0.6, 3000, 0.8, 2, R, 0.005); sub808(big, 0, 150, 70, 0.14, 0.55, 2); return big;
 });
 def('wall', 'main', 4, 0.5, (v, R) => { const o = mk(0.12), p = 1 + (R() - 0.5) * 0.1; modal(o, 0, [[320 * p, 0.03, 0.6], [780 * p, 0.022, 0.35], [1500 * p, 0.012, 0.2]]); noiseBurst(o, 0, 0.03, 0.5, 900, 0.8, 0, R, 0.01); return o; });
-def('drop', 'main', 4, 0.8, (v, R) => { // spray-can rattle + hiss on drop targets
-  const o = mk(0.42);
-  let t = 0, a = 1, gap = 0.012; for (let k = 0; k < 8; k++) { modal(o, t, [[2300 + R() * 1500, 0.008, 0.5 * a], [4100 + R() * 900, 0.006, 0.3 * a]]); noiseBurst(o, t, 0.01, 0.3 * a, 4500, 1, 2, R, 0.003); t += gap * (1 + R() * 0.9); a *= 0.78; gap *= 1.12; }
-  noiseBurst(o, 0.02, 0.3, 0.55, 7000 + R() * 800, 0.8, 1, R, 0.09);
-  modal(o, 0, [[190, 0.05, 0.5], [880, 0.03, 0.2]]); return o;
+def('drop', 'main', 4, 0.76, (v, R) => { // v6: warm spray-can rattle + filtered aerosol hiss
+  const o = mk(0.38);
+  sprayCan(o, 0.0, 0.34, R, 0.92);
+  modal(o, 0, [[185, 0.05, 0.45], [760, 0.03, 0.18]]);
+  return o;
 });
 def('punch', 'main', 3, 0.85, (v, R) => { // time-clock "ka-chunk" + tiny bell
   const o = mk(0.4); modal(o, 0, [[170, 0.05, 0.9], [640, 0.04, 0.4], [1450, 0.025, 0.25]]); noiseBurst(o, 0, 0.015, 0.7, 2500, 0.8, 2, R, 0.004);
@@ -214,21 +287,21 @@ def('ramp', 'main', 3, 0.9, (v, R) => { // transform scratch + whoosh
   for (let i = 0; i < o.length; i++) { const t = i / SR; o[i] += f(R() * 2 - 1, 500 + 5500 * Math.sin(Math.PI * clamp(t / 0.95, 0, 1)), 1.4, 1) * 0.22 * Math.sin(Math.PI * clamp(t / 0.95, 0, 1)); }
   sub808(o, 0, 120, 60, 0.18, 0.4, 2); return o;
 });
-def('saucer', 'main', 3, 0.95, (v, R) => { // butane torch lights: igniter ticks, fwoomp, sizzle, 808
-  const o = mk(1.25);
-  for (let k = 0; k < 3; k++) { const t = k * 0.055 + R() * 0.01; noiseBurst(o, t, 0.012, 0.8, 3500, 0.8, 2, R, 0.003); modal(o, t, [[2100 + R() * 600, 0.006, 0.6]]); }
-  const f = SVF(); for (let i = 0; i < o.length; i++) { const t = i / SR; if (t > 0.15) o[i] += f(R() * 2 - 1, 700 + 400 * Math.exp(-(t - 0.15) / 0.3), 0.9, 0) * 0.55 * sm((t - 0.15) / 0.02) * Math.exp(-(t - 0.15) / 0.45); }
-  const f2 = SVF(); for (let i = 0; i < o.length; i++) { const t = i / SR; if (t > 0.2 && R() < 0.12 * Math.exp(-(t - 0.2) / 0.6)) o[i] += f2((R() * 2 - 1) * 2.5, 6200, 1.2, 2) * 0.7; }
-  const hiss = SVF(); for (let i = 0; i < o.length; i++) { const t = i / SR; if (t > 0.18) o[i] += hiss(R() * 2 - 1, 7500, 0.9, 2) * 0.18 * Math.exp(-(t - 0.18) / 0.55); }
-  sub808(o, 0.16, 90, 42, 0.6, 0.9, 2.6); return o;
+def('saucer', 'main', 3, 0.88, (v, R) => { // v6: lighter flick into warm bubbling bong rumble + deep sub
+  const o = mk(1.18);
+  lighterFlick(o, 0.0, R, 0.75);
+  bongRumble(o, 0.14, 0.92, R, 0.95, 0.92 + v * 0.06);
+  sub808(o, 0.16, 86, 44, 0.55, 0.65, 2.0);
+  return o;
 });
 def('thump', 'main', 3, 0.82, (v, R) => { const o = mk(0.75), f = [44, 49, 55][v % 3]; sub808(o, 0, f * 3.6, f, 0.7, 1, 2.4); noiseBurst(o, 0, 0.02, 0.5, 1800, 0.8, 0, R, 0.006); for (let i = 0; i < o.length; i++) o[i] = sat(o[i], 1.3); return o; });
-def('launch', 'main', 4, 0.95, (v, R) => { // plunger release: spring twang + whack + 808 + vinyl chirp
-  const o = mk(0.75); noiseBurst(o, 0, 0.03, 0.9, 2000, 0.8, 2, R, 0.006);
-  // karplus-strong spring
-  const N = Math.round(SR / (150 + v * 12)), ks = new Float32Array(N); for (let i = 0; i < N; i++) ks[i] = R() * 2 - 1; let pI = 0, last = 0;
-  for (let i = 0; i < Math.round(0.45 * SR); i++) { const y = ks[pI]; o[i] += y * 0.55 * Math.exp(-i / SR / 0.3); const nv = 0.5 * (ks[pI] + last) * 0.996; last = y; ks[pI] = nv; pI = (pI + 1) % N; }
-  sub808(o, 0, 170, 45, 0.32, 0.9, 2.4); add(o, scratchChirp(R, 1 + (v & 1)), 0.22, 0.6); return o;
+def('launch', 'main', 4, 0.86, (v, R) => { // v6: crisp lighter flick + spring release + warm 808
+  const o = mk(0.72);
+  lighterFlick(o, 0.0, R, 0.9);
+  const N = Math.round(SR / (145 + v * 10)), ks = new Float32Array(N); for (let i = 0; i < N; i++) ks[i] = R() * 2 - 1; let pI = 0, last = 0;
+  for (let i = 0; i < Math.round(0.38 * SR); i++) { const y = ks[pI]; o[i] += y * 0.4 * Math.exp(-i / SR / 0.26); const nv = 0.5 * (ks[pI] + last) * 0.994; last = y; ks[pI] = nv; pI = (pI + 1) % N; }
+  sub808(o, 0.03, 145, 46, 0.3, 0.72, 2.0);
+  return o;
 });
 def('spring', 'main', 4, 0.5, (v, R) => { const o = mk(0.1); noiseBurst(o, 0, 0.012, 0.6, 3000, 1, 2, R, 0.003); modal(o, 0, [[1100 + v * 140, 0.035, 0.6], [2750 + v * 200, 0.02, 0.3], [330, 0.04, 0.3]]); return o; });
 def('drain', 'main', 1, 0.95, (v, R) => { // power-down: platter spins down + crackle + sub drop
@@ -284,12 +357,13 @@ def('a_out', 'acid', 1, 0.95, (v, R) => { // comedown whoosh: descending band sw
   glassNote(L, 1.1, 1760, 0.25, 0.5); glassNote(Rr, 1.13, 2217, 0.25, 0.5);
   return pingpong(L, Rr, 0.31, 0.47, 0.42, 2200, 0.7, 0.3);
 }, 0.5);
-def('a_bumper', 'acid', 6, 0.9, (v, R) => { // bent-pitch FM bell + sub blip, shimmering echoes
-  const idx = v % 3, f0 = [220, 277.2, 329.6][idx] * 2, bend = (v < 3 ? 1 : -1) * (5 + R() * 5), n = Math.round(0.7 * SR), L = new Float32Array(n); let ph = 0, pm = 0;
-  for (let i = 0; i < n; i++) { const t = i / SR, f = f0 * Math.pow(2, bend / 12 * (1 - Math.exp(-t / 0.06))) * (1 + 0.004 * Math.sin(TAU * 5.5 * t)); ph += f / SR; pm += f * 1.5 / SR; L[i] = Math.sin(TAU * ph + 3.2 * Math.exp(-t / 0.15) * Math.sin(TAU * pm)) * Math.exp(-t / 0.3) * (t < 0.003 ? t / 0.003 : 1); }
-  sub808(L, 0, 180, 60, 0.3, 0.8, 2.2); noiseBurst(L, 0, 0.012, 0.4, 3000, 1, 2, R, 0.003);
-  return pingpong(L, L.slice(), 0.19 + idx * 0.02, 0.29 + idx * 0.03, 0.5, 3000, 0.9, 0.5);
-}, 0.9);
+def('a_bumper', 'acid', 6, 0.82, (v, R) => { // v6: bubbling water-pipe pop + warm bent FM bell + psychedelic echo
+  const idx = v % 3, f0 = [196, 246.9, 293.7][idx] * 2, bend = (v < 3 ? 1 : -1) * (4 + R() * 4), n = Math.round(0.68 * SR), L = new Float32Array(n); let ph = 0, pm = 0;
+  for (let i = 0; i < n; i++) { const t = i / SR, f = f0 * Math.pow(2, bend / 12 * (1 - Math.exp(-t / 0.07))) * (1 + 0.004 * Math.sin(TAU * 5 * t)); ph += f / SR; pm += f * 1.5 / SR; L[i] = Math.sin(TAU * ph + 2.2 * Math.exp(-t / 0.16) * Math.sin(TAU * pm)) * Math.exp(-t / 0.28) * (t < 0.004 ? t / 0.004 : 1) * 0.65; }
+  bongRumble(L, 0.0, 0.32, R, 0.72, 1.0 + idx * 0.12);
+  sub808(L, 0, 145, 56, 0.26, 0.62, 1.9);
+  return pingpong(L, L.slice(), 0.19 + idx * 0.02, 0.29 + idx * 0.03, 0.42, 2400, 0.8, 0.44);
+}, 0.8);
 def('a_sling', 'acid', 4, 0.9, (v, R) => { // warped, liquid-filtered scratch
   const sc = scratchChirp(R, v % 3), n = sc.length + 8, f = SVF(), o = new Float32Array(n);
   for (let i = 0; i < sc.length; i++) { const t = i / SR; o[i] = f(sc[i], 700 + 3600 * (0.5 + 0.5 * Math.sin(TAU * 8 * t + v)), 3.5, 1) * 1.6 + sc[i] * 0.3; }
@@ -415,6 +489,27 @@ def('crossshot', 'main', 1, 0.9, (v, R) => { // upper cross-shot: bright chime p
   for (let k = 0; k < 6; k++) modal(o, 0.16 + R() * 0.25, [[4800 + R() * 3000, 0.025, 0.08]]);
   sub808(o, 0, 150, 50, 0.22, 0.45, 2.2); return o;
 });
+
+
+// ---------------------------------------------------------------- v6 authentic junkie SFX (lighter flick, bong rumble, spray can, $JROK rain chime)
+def('lighter', 'main', 3, 0.82, (v, R) => { // crisp lighter flick + warm butane ignition
+  const o = mk(0.36); lighterFlick(o, 0.0, R, 0.95);
+  if (v === 2) lighterFlick(o, 0.11, R, 0.65); // double-flick variant
+  return o;
+});
+def('bong', 'main', 3, 0.85, (v, R) => { // deep bubbling bong rumble
+  const o = mk(0.95); bongRumble(o, 0.0, 0.88, R, 0.98, 0.9 + v * 0.08);
+  sub808(o, 0.02, 92, 42, 0.45, 0.55, 1.8); return o;
+});
+def('spray', 'main', 3, 0.76, (v, R) => { // graffiti spray-can rattle + smooth hiss
+  const o = mk(0.44); sprayCan(o, 0.0, 0.4, R, 0.95); return o;
+});
+def('a_rain', 'acid', 4, 0.78, (v, R) => { // Acid Trip $JROK rain crystal catch: liquid chime + stereo echo
+  const f = [1174.7, 1318.5, 1568.0, 1760.0][v % 4], o = mk(0.55);
+  glassNote(o, 0, f, 0.45, 0.24); glassNote(o, 0.05, f * 1.5, 0.3, 0.26);
+  bongRumble(o, 0.0, 0.18, R, 0.35, 1.35 + v * 0.1);
+  return pingpong(o, o.slice(), 0.14, 0.21, 0.35, 2600, 0.45, 0.4);
+}, 0.45);
 
 // ---------------------------------------------------------------- public API
 function render(name, v) {
