@@ -1,19 +1,26 @@
-# HOOD JUNKIES PINBALL 💊💉
+# HOOD JUNKIES PINBALL 💊💉 — "In the trap, we trust."
 
-Trap-style browser pinball built around Hood Junkies (@Hood_Junkies · hoodjunkies.world) and **$JROK** ("Junkie Rock").
-Made for Ogbe (@_0gbe). **Play:** https://0gbe.github.io/hood-junkies-pinball/
+A fan-made, junkie-trap-style browser pinball game built around **Hood Junkies** (@Hood_Junkies, hoodjunkies.world)
+and **$JROK** ("Junkie Rock"), using Ogbe's five hand-drawn characters.
 
-- Five hand-drawn Junkies (by Ogbe) host one mode each: Fire the Burners, Null Gang: Ghost Run, Rich Fienz: Stack It, Pack Runnerz: Every Angle, Smoke It All. Finish all five for King of the Junkies.
-- Cook $JROK on the stoves, rocks and coin lanes to level up through the Trap auras (CCFF00 Power → Rasta → Overdrive / $JROK Storm); H-O-O-D lanes load Gold and Diamond Pipes; J-R-O-K lights the lock for JUNKIES ASSEMBLE multiball and the $JROK jackpot.
-- **HIGH SCORES button on the main menu** — tap or click it (or press H) to see the ALL TIME / WEEK / TODAY boards with clickable @handles, then BACK (or Esc / Backspace) to return to the menu without starting a game.
-- Top-10 high scores with initials: a **global online list** with ALL TIME / WEEK / TODAY boards (LootLocker guest leaderboards; the week resets Mondays 00:00 UTC, the day at 00:00 UTC), plus a local list in your browser. If the network or API is down the game keeps working on the local list, queues your score and retries later. Online/offline is shown on the high score screen; use ← → (or tap a tab) to switch boards. Your 3-letter initials are the name shown online; no account needed. After your initials you can add your **X handle** (optional, skip anytime): it shows as @handle on every board and tapping it opens x.com/handle.
-- **THE TRAP GOT LACED** — pass 1,500,000 points and the ball leaves for the acid-trip bonus table for 30 seconds: melting, breathing walls, kaleidoscope trails, the Junkies and the afro-skull floating and multiplying, swirling $JROK rocks to grab, L-A-C-E-D targets and its own psychedelic sound palette (reverse-cymbal warp-in, bent-pitch bells, TB-303 acid zaps, swirling crystal arpeggios, glowing countdown ticks). Draining there doesn't cost the ball; you come back through The Trap with a ball save. It comes back at higher scores (each next trip needs about 2.5x more). Smooth colour cycling only, no strobing; it drops visual quality automatically on slow devices and calms down with reduced-motion settings.
+**Play:** open `index.html` in any modern browser (works from `file://`; no build, no server, no internet needed).
 
-**Controls:** ← / Z left flipper · → / "/" right flipper · hold SPACE or ↓ to launch · ↑ / N / , / . nudge (2 warnings then TILT) · P pause · M mute · H high scores (on the main menu; Esc / Backspace goes back). Touch: tap left/right half, upper sides to nudge, hold the right side to launch.
-
-Vanilla JS + canvas, no build step. Images are embedded as WebP data URIs in `js/assets-data.js`; the headline font (Velum Stroke, from hoodjunkies.world) is embedded in `js/font.js`. All sound is custom-synthesized sound effects only (`js/sounds.js`, no audio files, **no music or background loop**): record scratches, gritty flipper clacks, 808 stove bumpers, butane-torch sizzle, spray-can rattles, $JROK crystal clinks, cash-register jackpots, airhorns and a vinyl power-down on drain; the acid stage has its own stereo psychedelic palette. Mute with M.
-
-Fan game, not affiliated with Hood Junkies or Robinhood. Hood Junkies brand art by Glyf (@glyf82). Not financial advice.
+## Sound (SFX only — there is no song, no beat, no loop, no drone)
+Every sound is a one-shot event, custom-synthesized in `js/sounds.js` (pure DSP, no audio files; ~120 buffers rendered in small idle slices at 32 kHz and
+turned into AudioBuffers on first use; if a buffer isn't ready or `sounds.js` fails to load, the old oscillator voices play instead). Chain: one-shots →
+(bonus stage only: live flanger + tape-wobble echo) → bus → compressor → brickwall-ish limiter → soft clipper (max 0.95) → master (M mutes). Rate limits, a voice cap
+and per-hit pitch/velocity jitter keep it alive and clean; WebAudio is unlocked on the first touchend/click/key (iOS/Safari safe).
+- **Main table:** `flipper` (gritty solenoid clack, L/R pitched), `bumper` (stove pop: saturated 808 + pot-lid tink), `sling` (chirp **record scratch** + snap),
+  `wall` knock, `drop` (spray-can rattle + hiss), `punch` (time-clock ka-chunk + bell), `lane` (aerosol pssht + rim tick, pitched per lane), `rock` ($JROK crystal clink + sparkle),
+  `ramp` (transform **scratch** + whoosh), `saucer` (butane torch igniter + fwoomp + sizzle + 808), `thump`, `launch` (spring twang + whack + 808 + vinyl chirp), `spring` (plunger tension ticks while pulling),
+  `drain` (record/tape power-down + crackle + sub drop), `horn` (trap airhorn stab + scratch), `mode` (baby **scratch** + airhorn), `jackpot` (cash-register drawer, double bell, coin-stack clinks, brass stab, 808, baby scratch),
+  `levelup` (rewind scratch + crystal arpeggio), `save` (rewind scratch + thump), `start` (needle drop + baby scratch + airhorn), `gameover` (long vinyl power-down + falling 808s), `ui` (clean click).
+- **Acid bonus stage (stereo):** `a_in` (reverse-cymbal swell + vinyl warp + resonant shimmer + sub boom), `a_out` (comedown whoosh + tape stop + thump), `a_bumper` (bent-pitch FM bell + sub, shimmering ping-pong repeats),
+  `a_sling` (warped liquid-filtered scratch + phaser + echo), `a_zap` (TB-303 style acid squelches on a phrygian scale), `a_rock` (swirling crystal arpeggios with tape wobble), `a_wall` (liquid bloop),
+  `a_flip` (phaser thwip), `a_thump`, `a_saucer` (acid bass blurp), `a_jackpot` (FULLY LACED cascade + squelch riser + warped horn), `a_tick` (glowing countdown ticks, last 5 s).
+  The live flanger/echo chain is created on entry and faded out, stopped and fully disconnected 4.6 s after exit (verified: 0 live nodes, silent output).
+- Tests: `node tests/sfx_verify.js` (renders + inspects every buffer: NaN, clipping, DC, clicks, determinism, no loops/music code) and `node tests/audio.js [url]` (headless Chromium: init, every sound plays,
+  events → samples, mute, silence between events = no music, limiter peak, rate limit, acid chain teardown, fallback, mobile unlock).
 
 ### iPhone sound fix
 On iPhone/iPad the side Ring/Silent switch mutes Web Audio (iOS plays it in the "ambient" session), which is why the game could be silent on iOS mobile.
@@ -24,6 +31,77 @@ Unlock runs synchronously on touchstart, touchend, pointerdown/up, mouse, click 
 visibilitychange/pageshow/focus. The core sounds (flipper, bumper, sling, launch, ui, start, rock, wall) are rendered immediately on the first gesture.
 The on-screen SOUND / MUTED pill (top right of the HUD, tap to toggle) shows TAP FOR SOUND if audio is still locked. Test: `node tests/ios_audio.js [url]`.
 
+## Controls
+| Action | Keyboard | Touch |
+|---|---|---|
+| Left flipper | ← · Z · Left Shift | tap/hold left half |
+| Right flipper | → · / · Right Shift | tap/hold right half |
+| Launch | hold SPACE / ↓ / Enter, release (power meter) | hold right side while ball is in the shooter lane |
+| Nudge | ↑ / N (up) · , (left) · . (right) — 2 warnings then TILT | tap upper-left / upper-right playfield sides |
+| Pause | P / Esc | tap (when paused) |
+| Mute | M | tap "SOUND" in the top-right of the display |
+| High scores (from the main menu) | H opens the board · Esc / Backspace = BACK | tap the **HIGH SCORES** button · tap **BACK** |
+| Initials | ← → change letter, SPACE/Enter confirm, type letters, Backspace | ◀ OK ▶ buttons |
+
+## Rules (lore → game)
+- **The Trap** (centre saucer): locks, mode starts and super jackpots. Always auto-ejects.
+- **Stoves** (3 pop bumpers, character faces): every hit *cooks* +1 $JROK.
+- **$JROK rocks** float on the playfield; grab them for +3 $JROK. Inlanes are **$JROK coin lanes** (+2).
+- **Levels/Auras** (from the real Trap level-up system): 30 / 80 / 150 $JROK cooked this ball →
+  L2 **CCFF00 Power** (2×, lime ball aura) → L3 **Rasta** (3×, rasta trail) → **Overdrive** (4× + **$JROK Storm** rock rain).
+  Draining = "pulling out": level and aura reset (just like the real Trap).
+- **H-O-O-D** top lanes (flippers rotate lit lanes; skill shot on launch) load **OG Pipes**: Gold 1.75×, then Diamond 2.5× (both = 4.375×, stacks on the level multiplier).
+- **J-R-O-K** drop targets light the lock → lock at The Trap or a ramp; 2 locks = **JUNKIES ASSEMBLE** 3-ball multiball.
+  Ramps/orbits score the **$JROK JACKPOT** (pot grows with every $JROK cooked); 3 jackpots light the **SUPER JACKPOT** at The Trap.
+- **PUNCH IN** (3 standups) = clock in a shift → lights the next Junkie's mode at The Trap. 7 clock-ins = extra ball.
+- **Modes** (one per character, timed, always time out cleanly):
+  - PINK CAP — *Fire the Burners*: hit the stoves 20×
+  - DAISY — *Null Gang: Ghost Run*: hit the moving ghost shot 4× ("show up and vanish")
+  - CASH FIST — *Rich Fienz: Stack It*: 15 rocks/shots ("stack as a crew so the whole block eats")
+  - FLATTOP — *Pack Runnerz: Every Angle*: hit all 5 shots ("every angle, all hustle")
+  - LEAN — *Smoke It All*: 2-ball multiball, 2× scoring, 6 shots
+  - All five → **KING OF THE JUNKIES** wizard: 3 balls, every shot 1,000,000 ("One crown.")
+- End-of-ball bonus pays your cooked $JROK… minus the 2% **Furnace fee**.
+- **Top-10 high scores** with initials, saved in `localStorage` (key `hoodjunkies_pinball_scores_v1`), plus a **global online list**
+  (ALL TIME / WEEK / TODAY tabs) on LootLocker guest leaderboards, configured in `js/config.js` (client `dev_` key only; no server/admin keys).
+  Offline/API failure → local list, pending submits are queued in `localStorage` (`hoodjunkies_pinball_pending_v1`) and retried. All fetches have an 8s timeout.
+  Delete/blank `js/config.js` (or open with `?nonet`, or from `file://`) to run local-only. Tests: `tests/online.js` (mock API), `tests/real_roundtrip.js`.
+- **X handles**: after the initials an optional handle step (a real `<input>`, so phone keyboards open; SAVE / SKIP, Enter / Esc).
+  Leading @ stripped, validated to `^[A-Za-z0-9_]{1,15}$`, last one remembered (`hoodjunkies_pinball_xhandle_v1`) and prefilled.
+  LootLocker's list endpoint returns empty `metadata`, so the handle rides in the guest player name as `ABC @handle` and is parsed back with the same regex;
+  it is also kept in local scores and queued submits. Shown on every board; tapping/clicking opens `https://x.com/<handle>` (built only from a validated handle). No innerHTML.
+- **Acid-trip bonus table ("THE TRAP GOT LACED")**: at `ACID.first` = 1,500,000 points (tuned with autoplay: reached in ~72% of games by the average bot,
+  ~63% by the 0.8 bot) a calm single ball goes to a separate table (`TA`) for exactly 30 s, then returns held in The Trap with an 8 s ball save.
+  Next trigger = max(2.5 × last threshold, score + last threshold). Draining on the trip respawns the ball (no ball lost). Main-table timers/state are frozen meanwhile.
+  Real static collision geometry (walls, 2 face bumpers + afro-skull "third eye" bumper, slings, L-A-C-E-D standups, swirling $JROK rock sensors) with the same
+  flippers + watchdog; all melting/breathing/kaleidoscope/feedback-trail visuals are render-only. Audio: its own psychedelic SFX palette (see **Sound** below), no music.
+  Photosensitivity: no full-screen flashes during the trip (`flash()` is suppressed), smooth hue cycling; measured max frame-to-frame luminance change 0.017.
+  Quality levels 2/1/0 (auto-drop when frames are slow; touch devices start at 1; `prefers-reduced-motion` → 0 and gentler motion).
+  Tests: `tests/soak.js` (now includes two acid scenarios with many visits), `tests/acid_shots.js`, `tests/acid_tune.js`.
+
+Character nicknames (PINK CAP, DAISY, CASH FIST, FLATTOP, LEAN) are placeholders — swap in real names in `CHARS` at the top of `js/game.js`.
+
+## Reliability
+Fixed 120 Hz physics × 10 substeps (≈2 px max travel per substep, no tunnelling), capsule/circle collision, flipper
+surface-velocity transfer, speed clamp, one-way gates. Anti-stuck watchdog: a ball that stays in a tiny area ~3 s (or circles a
+small zone ~10 s) gets kicked loose ("THE HOOD DON'T SLEEP"), then teleported to a safe spot if it happens again; NaN/out-of-bounds
+balls are recovered; saucer and ramps are timed; the shooter lane auto-plunges after 9 s; multiball and modes always end cleanly.
+
+## Tests
+```
+npm i playwright          # once (or set NODE_PATH to an existing install)
+node tests/soak.js 1800   # 6 bot scenarios × 1800 simulated seconds, asserts no NaN/escape/stuck/soft-lock, game over + highscores
+node tests/shots.js       # screenshots into shots/
+node tests/perf.js        # real-time FPS check
+```
+
+## Files
+`index.html` · `js/game.js` (game) · `js/font.js` (embedded Velum Stroke headline font from hoodjunkies.world) ·
+`assets/characters/` (originals) · `assets/game/` (resized portraits, cut-outs, face caps, Hood Junkies logo sticker, $JROK rock, wordmark) ·
+`research/LORE_NOTES.md` (sources) · `shots/` · `tests/`.
+
+Fan game, not affiliated with Hood Junkies or Robinhood. Hood Junkies art by Glyf (@glyf82). Nothing here is financial advice.
+
 ## v2 Upgrades
 1. **Dynamic lighting, ball trails & hit juice** — Glowing motion trail behind the ball, smooth-decaying lime & amber light flares off stove bumpers, slingshots and $JROK rocks, plus a micro hit-stop (18–25 ms) and subtle table shake on jackpots, ramps and mode completions (photosensitivity-safe, no >3 Hz full-screen flashing).
 2. **Physical cabinet depth & materials** — Cast drop shadows under rails, ramps, plastics, slingshots and flippers; metallic specular reflections on the ball; brushed-metal sheen on guide rails; subtle rising heat shimmer over lit stove burners; automatic quality tiering on desktop/mobile.
@@ -32,3 +110,14 @@ The on-screen SOUND / MUTED pill (top right of the HUD, tap to toggle) shows TAP
 5. **Character cut-ins & visible combo meter** — Comic sticker cut-in of the active Junkie (~1.8 s, clear of ball and flippers) on character mode starts, completions and 3×+ shot streaks, paired with a glowing combo multiplier and depleting timer bar.
 
 - V2 tests: `node tests/v2.js [url]` (covers all 5 upgrades, strict challenge validation, desktop + mobile viewports, and a 600 s soak with nudges, tilts, cradle holds and acid trips).
+
+## v3 Upgrades
+1. **Playable Junkie crew with perks** — Pick one of the 5 Junkies on the title screen (tap a portrait, or Left/Right). The pick is saved in `localStorage` (`hoodjunkies_pinball_crew_v3`). Perks: PINK CAP +25% $JROK from rocks & stoves · DAISY +45% combo window · CASH FIST kickback lit every ball + 2 s longer ball save · FLATTOP acid trip 20% sooner · LEAN +35% Block Raid & spinner payouts. The ball trail takes the chosen Junkie's color.
+2. **Spring plunger + Super Skill Shot** — Hold SPACE / ↓ to pull the spring (power gauge with a gold sweet-spot zone), release to launch; on touch, hold or drag down on the right side. A quick tap gives a medium launch. Multiball / ball-save serves still auto-plunge. The lit H-O-O-D lane right after a plunge = SKILL SHOT; THE TRAP within 6 s of a manual plunge = SUPER SKILL SHOT (1,500,000 + 15 $JROK).
+3. **Left-outlane Kickback + $JROK Spinner** — Kickback is lit on ball 1 and re-lit by completing J-R-O-K; when lit it kicks a ball in the left outlane back up (KICKBACK SAVED). The $JROK spinner in the left orbit spins with ball speed, clicks once per spin, and pays points + $JROK. Both are sensor-only (no new collision geometry).
+4. **Block Raid Hurry-Up** — After 6 shots in calm play (not in a mode, multiball, wizard or acid trip; 28 s cooldown) a 15 s Block Raid puts a jackpot that decays from 1,000,000 to 150,000 on one flashing shot, with siren pulses and a DMD countdown.
+5. **X Score Card** — SAVE SCORE CARD on the post-game screen renders a 1200×675 PNG (branding, score, initials / @handle, chosen Junkie art, max combo, acid trips, modes done, $JROK, crew badges, URL) and downloads `hood-junkies-score.png` (mobile: share sheet with the file when supported), with an on-screen preview. SHARE ON X is unchanged.
+6. **Animated DMD + ball-save warning** — Dot-matrix animations on the top display for jackpots, super jackpot, multiball, skill shots, kickback, Block Raid countdown, tilt warnings / TILT and acid trip entry. The BALL SAVE lamp pulses with a countdown and ticks during its last 3 seconds.
+7. **How To Play + Daily Challenge** — HOW TO PLAY button on the title screen and pause overlay (or R) opens a rules sheet. Three daily goals rotate deterministically by UTC date; progress shows on title, pause and post-game screens, a banner pops when a goal is completed, and Crew Badges are kept in `localStorage` (`hoodjunkies_pinball_badges_v3`).
+- New SFX (all one-shot, synthesized, no music): spin, pull, kickback, siren, raidcash, raidfail, dmd, badge, savetick, skillshot.
+- V3 tests: `node tests/v3.js [url]`.

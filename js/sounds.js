@@ -336,6 +336,55 @@ def('a_saucer', 'acid', 2, 0.9, (v, R) => { // liquid acid bass blurp when the t
   return pingpong(phaser(o, 0.9, 1, 0.6, 0), phaser(o, 0.7, 1, 0.6, 1.7), 0.26, 0.4, 0.42, 2200, 0.8, 0.4);
 }, 0.8);
 
+// ---------------------------------------------------------------- v3 one-shot SFX (spinner, plunger, kickback, block raid, DMD, badges, ball save)
+def('spin', 'main', 4, 0.62, (v, R) => { // $JROK spinner: dry mechanical leaf-switch click + tiny crystal tick, pitch varies per spin
+  const o = mk(0.09), p = 1 + v * 0.07 + (R() - 0.5) * 0.04;
+  noiseBurst(o, 0, 0.01, 0.9, 4200 * p, 1.2, 2, R, 0.0025); modal(o, 0, [[2600 * p, 0.012, 0.8], [5300 * p, 0.007, 0.35], [900 * p, 0.018, 0.4]]);
+  modal(o, 0.012, [[3900 * p, 0.02, 0.25], [6100, 0.012, 0.1]]); return o;
+});
+def('pull', 'main', 4, 0.55, (v, R) => { // plunger pulled back: spring stretch creak, rising with pull (v = pull step)
+  const o = mk(0.16), f0 = 180 + v * 70, f = SVF();
+  for (let i = 0; i < o.length; i++) { const t = i / SR; o[i] = f(R() * 2 - 1, 900 + v * 300, 2.2, 1) * 0.25 * sm(t / 0.01) * Math.exp(-t / 0.07); }
+  let ph = 0; for (let i = 0; i < o.length; i++) { const t = i / SR, fq = f0 * (1 + 0.9 * t / 0.16) * (1 + 0.03 * Math.sin(TAU * 38 * t)); ph += fq / SR; o[i] += Math.sin(TAU * ph) * 0.5 * sm(t / 0.008) * Math.exp(-t / 0.06); }
+  modal(o, 0.0, [[1400 + v * 200, 0.02, 0.3]]); return o;
+});
+def('kickback', 'main', 2, 0.95, (v, R) => { // kickback fires: solenoid slam + spring boing up + 808
+  const o = mk(0.7); noiseBurst(o, 0, 0.025, 1, 1800, 0.8, 2, R, 0.006); modal(o, 0, [[210, 0.05, 0.8], [640, 0.03, 0.4]]);
+  let ph = 0; for (let i = 0; i < Math.round(0.5 * SR); i++) { const t = i / SR, fq = (300 + v * 30) + 900 * (1 - Math.exp(-t / 0.12)); ph += fq / SR; o[i] += (Math.sin(TAU * ph) + 0.3 * Math.sin(TAU * ph * 2.01)) * 0.45 * Math.exp(-t / 0.18); }
+  sub808(o, 0, 190, 48, 0.35, 0.9, 2.4); add(o, scratchChirp(R, v), 0.2, 0.45); return o;
+});
+def('siren', 'main', 2, 0.7, (v, R) => { // block raid alert: one short two-tone street siren wail (one-shot, never looped)
+  const o = mk(0.62); let ph = 0;
+  for (let i = 0; i < o.length; i++) { const t = i / SR, fq = 620 + v * 40 + 260 * Math.sin(TAU * 3.2 * t); ph += fq / SR; const e = sm(t / 0.02) * sm((0.62 - t) / 0.12); o[i] = sat(Math.sin(TAU * ph) + 0.35 * Math.sin(TAU * ph * 2), 1.6) * 0.5 * e; }
+  return o;
+});
+def('raidcash', 'main', 2, 0.96, (v, R) => { // block raid cashed: register ding + coin spill + scratch + 808
+  const o = mk(1.3); modal(o, 0, [[120, 0.06, 0.6]]); modal(o, 0.03, [[2793, 0.6, 0.5], [4186, 0.35, 0.3], [6700, 0.2, 0.15]]);
+  for (let k = 0; k < 12; k++) { const t = 0.12 + R() * 0.55, f = 3200 + R() * 4200; modal(o, t, [[f, 0.03 + R() * 0.03, 0.16 + R() * 0.18], [f * 1.5, 0.02, 0.08]]); }
+  sub808(o, 0, 160, 42, 0.6, 0.9, 2.6); add(o, scratchBaby(R, v, 0.4), 0.62, 0.6); return o;
+});
+def('raidfail', 'main', 1, 0.7, (v, R) => { // block raid escaped: short descending buzz + tape dip
+  const o = mk(0.5); let ph = 0;
+  for (let i = 0; i < o.length; i++) { const t = i / SR, fq = 420 * Math.exp(-t / 0.35); ph += fq / SR; o[i] = sat(((ph % 1) * 2 - 1), 1.4) * 0.5 * sm(t / 0.01) * Math.exp(-t / 0.22); }
+  noiseBurst(o, 0, 0.04, 0.3, 1200, 0.8, 0, R, 0.01); return o;
+});
+def('dmd', 'main', 3, 0.5, (v, R) => { // DMD event blip: short dot-matrix chirp, v = variant
+  const o = mk(0.14), f = [1320, 1760, 990][v % 3]; let ph = 0;
+  for (let i = 0; i < o.length; i++) { const t = i / SR, fq = f * (1 + 0.5 * t / 0.14); ph += fq / SR; o[i] = ((ph % 1) < 0.5 ? 0.5 : -0.5) * sm(t / 0.004) * Math.exp(-t / 0.045); }
+  modal(o, 0, [[f * 3, 0.02, 0.15]]); return o;
+});
+def('badge', 'main', 2, 0.85, (v, R) => { // crew badge / daily goal unlocked: bright crystal chime pair + sparkle
+  const o = mk(1.1), base = v ? 1568 : 1318; glassNote(o, 0, base, 0.5, 0.3); glassNote(o, 0.11, base * 1.26, 0.5, 0.32); glassNote(o, 0.22, base * 1.5, 0.55, 0.45);
+  for (let k = 0; k < 8; k++) modal(o, 0.25 + R() * 0.4, [[5000 + R() * 4000, 0.03, 0.08 + R() * 0.08]]); return o;
+});
+def('savetick', 'main', 3, 0.6, (v, R) => { // ball-save expiring warning tick, rising urgency with v
+  const o = mk(0.12), f = 900 + v * 260; modal(o, 0, [[f, 0.03, 0.8], [f * 2.3, 0.015, 0.3]]); noiseBurst(o, 0, 0.008, 0.4, 5000, 1, 2, R, 0.002); sub808(o, 0, 140, 70, 0.08, 0.3, 2); return o;
+});
+def('skillshot', 'main', 2, 0.95, (v, R) => { // skill shot / super skill shot: scratch rip + crystal run + 808 (v=1 super)
+  const o = mk(1.2); add(o, scratchTransform(R, v, 0.4), 0, 0.9); const ns = v ? [1568, 1976, 2349, 3136] : [1318, 1760, 2093];
+  ns.forEach((f, i) => glassNote(o, 0.28 + i * 0.08, f, 0.4, 0.3)); sub808(o, 0.25, 150, 40, 0.6, 0.85, 2.5); if (v) add(o, airhorn(0.4, 466, R, [[0, 0.3]]), 0.3, 0.5); return o;
+});
+
 // ---------------------------------------------------------------- public API
 function render(name, v) {
   const d = DEFS[name]; if (!d) throw new Error('no sound ' + name);
