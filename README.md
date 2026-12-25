@@ -121,3 +121,15 @@ Fan game, not affiliated with Hood Junkies or Robinhood. Hood Junkies art by Gly
 7. **How To Play + Daily Challenge** — HOW TO PLAY button on the title screen and pause overlay (or R) opens a rules sheet. Three daily goals rotate deterministically by UTC date; progress shows on title, pause and post-game screens, a banner pops when a goal is completed, and Crew Badges are kept in `localStorage` (`hoodjunkies_pinball_badges_v3`).
 - New SFX (all one-shot, synthesized, no music): spin, pull, kickback, siren, raidcash, raidfail, dmd, badge, savetick, skillshot.
 - V3 tests: `node tests/v3.js [url]`.
+
+## v4 Upgrades — Full Arcade Visual Overhaul + Big Gameplay Expansion
+1. **Clean title + PLAY** — Legacy title text no longer bleeds through the crew selector. A glowing PLAY button sits under the perk label; Space/Enter still start. HIGH SCORES, HOW TO PLAY and the Daily Challenge stay spaced.
+2. **HUD portrait sync** — The top-left portrait follows the selected Junkie on the title screen and during play, switching only while a mode or cut-in is showing that character.
+3. **Illuminated arrow inserts** — Recessed chevron inserts point into LEFT CORNER, THE FURNACE, THE TRAP, THE KITCHEN and RIGHT CORNER. They light lime/amber for modes, cyan/gold for locks and jackpots, red/amber for Block Raid, and purple/lime during Crew Overdrive.
+4. **Cabinet materials** — Beveled acrylic ramps with brushed-chrome rails, stove light skirts and LED rings, chrome posts with rubber rings, glass sheen and side-rail depth. The ball-start banner is brief and sits at the top of the playfield.
+5. **GI lightshow** — Ambient cabinet lighting sweeps on multiball, mode start, jackpot, super jackpot, Block Raid and Overdrive. Acid Trip still has no full-screen white flashes.
+6. **Upper mini-flipper + Cross-Shot** — An upper-right mini-flipper follows the right flipper. Hitting the CROSS target on the upper left after a mini-flipper contact scores 250,000 + 8 $JROK.
+7. **Crew Overdrive** — A meter charges from shots, combos, spinners, bumpers and cross-shots. At 100%, Shift, E, or tapping the meter starts 10 s of 2× scoring plus the chosen Junkie's boost.
+8. **Camera micro-zoom** — Brief 1.035–1.05× punch on super skill shot, jackpot, super jackpot, Overdrive, cross-shot and acid entry, easing back in about 0.45 s.
+- New SFX (one-shot, no music): odcharge, overdrive, odend, miniflip, crossshot.
+- V4 tests: `node tests/v4.js [url]`.

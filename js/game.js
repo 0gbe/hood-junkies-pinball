@@ -271,6 +271,11 @@ const Audio = (() => {
     badge() { ev('badge', { prio: 2, jit: 0.01, gap: 0.3 }); },
     savetick(v) { ev('savetick', { v: clamp(v | 0, 0, 2), prio: 2, jit: 0.01, gap: 0.15 }); },
     skillshot(sup) { ev('skillshot', { v: sup ? 1 : 0, prio: 2, jit: 0.01, gap: 0.3 }); },
+    odcharge() { ev('odcharge', { prio: 2, jit: 0.01, gap: 0.4 }); },
+    overdrive() { ev('overdrive', { prio: 2, jit: 0.01, gap: 0.3 }); },
+    odend() { ev('odend', { prio: 2, jit: 0.01, gap: 0.3 }); },
+    miniflip() { ev('miniflip', { v: 0, prio: 2, jit: 0.04, gap: 0.05 }); },
+    crossshot() { ev('crossshot', { prio: 2, jit: 0.02, gap: 0.2 }); },
   };
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
   return {
@@ -459,10 +464,10 @@ function physicsTick() {
         for (const sg of TT.segs) if (sg.on) hitSeg(b, sg);
         for (const c of TT.circs) if (c.on) hitCirc(b, c);
         FLIP_PASS = it;
-        for (const f of T.flippers) hitFlipper(b, f);
+        for (const f of T.flippers) { if (f.mini && G.acid) continue; hitFlipper(b, f); }
       }
       const sp = Math.hypot(b.vx, b.vy); if (sp > MAX_SPEED) { b.vx *= MAX_SPEED / sp; b.vy *= MAX_SPEED / sp; }
-      if (G.acid) acidSensors(b, px, py); else { sensors(b, px, py); v3Sensors(b, px, py); }
+      if (G.acid) acidSensors(b, px, py); else { sensors(b, px, py); v3Sensors(b, px, py); if (typeof v4Sensors === 'function') v4Sensors(b, px, py); }
     }
     for (let i = 0; i < balls.length; i++) for (let j = i + 1; j < balls.length; j++)
       if (balls[i].state === 'play' && balls[j].state === 'play') ballBall(balls[i], balls[j]);
@@ -493,7 +498,7 @@ function newGameState() {
   });
   T.drops.forEach(d => d.on = true); T.punches.forEach(p => p.lit = false);
 }
-function mult() { return G.level * (G.pipes.gold ? 1.75 : 1) * (G.pipes.diamond ? 2.5 : 1) * (G.md && G.md.id === 4 ? 2 : 1); }
+function mult() { return G.level * (G.pipes.gold ? 1.75 : 1) * (G.pipes.diamond ? 2.5 : 1) * (G.md && G.md.id === 4 ? 2 : 1) * (typeof OD !== 'undefined' && OD.active ? 2 : 1); }
 function addScore(base, x, y, label) {
   const v = Math.round(base * mult() / 10) * 10; G.score += v;
   if (x !== undefined) pop(x, y, label ? `${label} +${fmt(v)}` : '+' + fmt(v), v >= 250000 ? LIME : '#fff');
@@ -562,7 +567,7 @@ function onContact(b, o, imp, nx, ny) {
     if (o.cool > 0) return; o.cool = 0.06; o.flash = 1;
     Audio.S.bumper(o.idx); shake(3); burst(o.x, o.y, LIME, 8, 200); puff(o.x, o.y - 10, undefined, 3);
     lightPool(o.x, o.y, o.idx === 2 ? AMBER : LIME, 78, 0.75, 0.55);
-    addScore(5000, o.x, o.y - 34); addJrok(perkIs(0) ? 1.25 : 1);
+    addScore(5000, o.x, o.y - 34); addJrok(perkIs(0) ? 1.25 : 1); odCharge(2);
     if (G.md && G.md.id === 0) modeProgress(1, o.x, o.y);
   } else if (o.kind === 'sling') {
     if (imp < 70 || o.cool > 0) return;
@@ -689,6 +694,7 @@ function shotMade(shot, b) {
   G.combo.last = shot; G.combo.t = comboWindow(); G.combo.max = comboWindow();
   RUN.maxCombo = Math.max(RUN.maxCombo, G.combo.n + 1);
   RAID.shots++; raidShot(shot);
+  odCharge(8 + (G.combo.n > 0 ? 6 : 0));
   if (shot.includes('ramp') && G.lockLit && !G.multiball && !G.wizard) doLock();
   // multiball jackpots on ramps & orbits
   if (G.multiball && shot !== 'saucer') {
@@ -1261,8 +1267,9 @@ function startGame() {
   newGameState(); G.mode = 'play'; G.modeT = 0; G.stats.games++;
   FX.callouts = []; FX.pops = [];
   v3StartGame();
+  v4StartGame();
   startBall(true);
-  callout('THE TRAP IS OPEN', CHARS[CREW.sel].nick + ' · ' + PERKS[CREW.sel].short, CHARS[CREW.sel].color, 2.2);
+  callout('THE TRAP IS OPEN', CHARS[CREW.sel].nick + ' · ' + PERKS[CREW.sel].short, CHARS[CREW.sel].color, 1.05);
 }
 function startBall(first) {
   G.balls = []; serveBall(); G.ballSave = 10; G.ballStartScore = G.score; G.ballJrok = 0;
@@ -1356,6 +1363,7 @@ function update(dt) {
   const prevHeld = T.flippers.map(f => f.held);
   T.flippers[0].held = !NUDGE.tilt && (keys.left || touch.left || (bot && botState.flip[0]));
   T.flippers[1].held = !NUDGE.tilt && (keys.right || touch.right || (bot && botState.flip[1]));
+  if (T.mini) { const mh = !G.acid && T.flippers[1].held; if (mh && !T.mini.held) Audio.S.miniflip(); T.mini.held = mh; }
   T.flippers.forEach(f => { if (f.held) f.lastHeld = G.time; });
   T.flippers.forEach((f, i) => { if (f.held && !prevHeld[i]) { Audio.S.flipper(i); if (!G.acid) { G.laneSpin++; rotateLanes(i === 0 ? -1 : 1); } } });
   nudgeUpdate(dt);
@@ -1399,7 +1407,7 @@ function update(dt) {
   // timers
   if (G.ballSave > 0) G.ballSave = Math.max(0, G.ballSave - dt);
   if (G.skill.t > 0) G.skill.t -= dt;
-  if (G.combo.t > 0) G.combo.t -= dt;
+  if (G.combo.t > 0 && !(typeof OD !== 'undefined' && OD.active && CREW.sel === 1)) G.combo.t -= dt;
   for (const c of T.circs) { c.cool = Math.max(0, c.cool - dt); c.flash = Math.max(0, c.flash - dt * 4); }
   for (const s of T.segs) if (s.cool) s.cool = Math.max(0, s.cool - dt);
   T.slings.forEach(s => s.flash = Math.max(0, s.flash - dt * 5));
@@ -1422,6 +1430,7 @@ function update(dt) {
   if (G.score >= G.acidNext) tryAcid();
   rivalUpdate(); challengeUpdate();
   v3Update(dt);
+  if (typeof v4Update === 'function') v4Update(dt);
   if (bot) botThink(dt);
 }
 function rotateLanes(dir) { // lane change: flippers rotate lit H-O-O-D lanes
@@ -1612,7 +1621,7 @@ function drawTable(dt) {
     }
     if (G.combo.t > 0 && G.combo.last !== s && !on) { on = true; col = CYAN; }
     const dir = s === 'lorbit' ? -Math.PI / 2 - 0.15 : s === 'rorbit' ? -Math.PI / 2 + 0.15 : -Math.PI / 2;
-    insert(x, y, col, on, blink, 10, dir);
+    // v4 draws recessed arrow inserts instead
   }
   // top lane lights
   LANES.forEach((x, i) => {
@@ -1705,11 +1714,13 @@ function drawTable(dt) {
   // ball save lamp (v3: pulsing countdown in the last 3 s)
   drawBallSaveLamp();
   drawV3Table();
+  drawV4Playfield();
   // ramps (elevated neon wireforms, drawn above playfield)
-  drawRamp(RAMP_L, LIME); drawRamp(RAMP_R, PINK);
+  drawV4Glass();
 }
 function drawFlippers() {
   T.flippers.forEach(f => {
+    if (f.mini) return;
     const ca = Math.cos(f.a), sa = Math.sin(f.a), x0 = f.px, y0 = f.py + HUD, x1 = x0 + ca * f.len, y1 = y0 + sa * f.len;
     const nx = -sa, ny = ca;
     const shape = (pad) => { ctx.beginPath(); ctx.arc(x0, y0, f.r0 + pad, Math.atan2(ny, nx), Math.atan2(-ny, -nx)); ctx.arc(x1, y1, f.r1 + pad, Math.atan2(-ny, -nx), Math.atan2(ny, nx)); ctx.closePath(); };
@@ -1825,7 +1836,8 @@ function drawFX(dt) {
     co.t += dt; const k = co.t / co.dur;
     const sc = k < 0.12 ? 0.4 + 0.6 * (k / 0.12) * 1.15 : k < 0.2 ? 1.15 - (k - 0.12) / 0.08 * 0.15 : 1;
     const a = k > 0.82 ? 1 - (k - 0.82) / 0.18 : 1;
-    ctx.save(); ctx.translate(LW / 2 - 20, HUD + 455); ctx.scale(sc, sc); ctx.rotate(-0.05); ctx.globalAlpha = clamp(a, 0, 1);
+    const bannerTop = co.title === 'THE TRAP IS OPEN';
+    ctx.save(); ctx.translate(LW / 2 - 20, HUD + (bannerTop ? 86 : 455)); ctx.scale(bannerTop ? sc * 0.58 : sc, bannerTop ? sc * 0.58 : sc); ctx.rotate(bannerTop ? 0 : -0.05); ctx.globalAlpha = clamp(a, 0, 1);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     let fs = 52; ctx.font = `${fs}px ${FONT}`; const w = ctx.measureText(co.title).width; if (w > 520) { fs = Math.floor(fs * 520 / w); ctx.font = `${fs}px ${FONT}`; }
     // backdrop slab
@@ -1848,7 +1860,7 @@ function drawHUD() {
   ctx.fillStyle = LIME; ctx.fillRect(0, HUD - 4, LW, 4);
   for (let i = 0; i < 9; i++) drip(ctx, 20 + i * 70 + (i * 29) % 30, HUD - 2, 6 + (i * 41) % 18, 5, LIME);
   // portrait of the lit junkie
-  const ci = G.md ? G.md.id : (G.litChar || 0), pimg = IMG['p' + ci];
+  const ci = hudPortrait(), pimg = IMG['p' + ci];
   ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(12, 12, 140, 140);
   if (pimg) ctx.drawImage(pimg, 14, 14, 136, 136);
   ctx.strokeStyle = CHARS[ci].color; ctx.lineWidth = 3; ctx.strokeRect(13, 13, 138, 138);
@@ -1898,40 +1910,14 @@ function drawHUD() {
 }
 function panel(y, h) { ctx.fillStyle = 'rgba(5,6,5,0.88)'; ctx.fillRect(30, y, LW - 60, h); ctx.strokeStyle = LIME; ctx.lineWidth = 3; ctx.strokeRect(30, y, LW - 60, h); }
 function drawTitle() {
-  ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.82)'; ctx.fillRect(0, HUD, LW, TH);
+  // v4: opaque backdrop + wordmark only. Legacy prompt, tagline, controls and duplicate HIGH SCORES
+  // are intentionally not drawn — they used to bleed through the crew selector.
+  ctx.save();
+  ctx.fillStyle = '#050605'; ctx.fillRect(0, HUD, LW, TH);
   const t = G.time;
-  // character lineup
-  const order = [0, 1, 2, 3, 4], s = 210;
-  order.forEach((i, k) => { const img = IMG['cut' + i]; if (!img) return; const x = 20 + k * 100 - 50, y = HUD + 560 + TITLE_SHIFT.lineup + Math.sin(t * 2 + k) * 6 + (k % 2) * 30;
-    ctx.save(); if (!headless) { ctx.shadowColor = CHARS[i].color; ctx.shadowBlur = 24; } ctx.drawImage(img, x, y, s, s); ctx.restore(); });
-  if (IMG.wordmark) { const w = 520, h = w * IMG.wordmark.height / IMG.wordmark.width; ctx.save(); ctx.translate(LW / 2, HUD + 200); ctx.rotate(-0.04 + Math.sin(t * 1.3) * 0.01); ctx.drawImage(IMG.wordmark, -w / 2, -h / 2, w, h); ctx.restore(); }
-  ctx.textAlign = 'center';
-  graffiti(ctx, 'PINBALL', LW / 2, HUD + 330, 64, -0.05, LIME, 1, 0, seeded(5));
-  fitFont(ctx, '2,222 JUNKIES COOKING $JROK ON ROBINHOOD CHAIN', 16, 540); ctx.fillStyle = PAPER; ctx.fillText('2,222 JUNKIES COOKING $JROK ON ROBINHOOD CHAIN', LW / 2, HUD + 395);
-  ctx.font = `13px ${BODY}`; ctx.fillStyle = '#8a9678'; ctx.fillText('Trap the rock. Stack the stash. Don\'t smoke it all.', LW / 2, HUD + 420);
-  // prompt
-  { const pr = isTouch ? 'TAP TO ENTER THE TRAP' : 'PRESS SPACE TO ENTER THE TRAP'; fitFont(ctx, pr, 28, 540); } ctx.fillStyle = LIME; ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 4);
-  if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 16; }
-  ctx.fillText(isTouch ? 'TAP TO ENTER THE TRAP' : 'PRESS SPACE TO ENTER THE TRAP', LW / 2, HUD + TITLE_SHIFT.prompt); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
-  // controls
-  ctx.fillStyle = 'rgba(5,6,5,0.85)'; ctx.fillRect(30, HUD + 800 + TITLE_SHIFT.box, LW - 60, 160); ctx.strokeStyle = '#30382b'; ctx.strokeRect(30, HUD + 800 + TITLE_SHIFT.box, LW - 60, 160);
-  ctx.font = `14px ${FONT}`; ctx.fillStyle = LIME; ctx.fillText('HOW TO RUN THE BLOCK', LW / 2, HUD + 826 + TITLE_SHIFT.box);
-  ctx.font = `13px ${BODY}`; ctx.fillStyle = PAPER;
-  [isTouch ? 'Tap left / right half = flippers · hold shooter lane = launch' : '← / Z  left flipper  ·  → / "/"  right flipper  ·  hold SPACE / ↓ to launch',
-   'Hit stoves & grab $JROK rocks to level up: CCFF00 Power → Rasta → Overdrive',
-   'J-R-O-K lights lock (Trap or ramps) · 2 locks = JUNKIES ASSEMBLE multiball',
-   'PUNCH IN x3 lights a Junkie mode at THE TRAP · H-O-O-D lanes load Pipes',
-   'P pause · M mute · draining resets level & aura (just like pulling out)'].forEach((l, i) => { fitFont(ctx, l, 13, 520, BODY); ctx.fillText(l, LW / 2, HUD + 852 + TITLE_SHIFT.box + i * 21); });
-  if (CHAL.on) drawPill('CHALLENGE FROM ' + challengeBy() + ' · BEAT ' + fmt(CHAL.score), LW / 2, HUD + 436, PINK, 520);
-  // HIGH SCORES button (drawn last so it sits above the lineup glows)
-  drawMenuBtn(MENU_HS_BTN, 'HIGH SCORES', true);
-  if (!isTouch) { ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#8a9678'; ctx.fillText('OR PRESS H', LW / 2, MENU_HS_BTN.y + MENU_HS_BTN.h + 16); }
+  if (IMG.wordmark) { const w = 520, h = w * IMG.wordmark.height / IMG.wordmark.width; ctx.save(); ctx.translate(LW / 2, HUD + 168); ctx.rotate(-0.04 + Math.sin(t * 1.3) * 0.01); ctx.drawImage(IMG.wordmark, -w / 2, -h / 2, w, h); ctx.restore(); }
   ctx.restore();
   drawTitleV3();
-  ctx.save(); ctx.textAlign = 'center'; ctx.globalAlpha = 0.7 + 0.3 * Math.sin(G.time * 4);
-  const pr = isTouch ? 'TAP TO ENTER THE TRAP' : 'PRESS SPACE TO ENTER THE TRAP';
-  fitFont(ctx, pr, 22, 520); ctx.fillStyle = LIME; ctx.fillText(pr, LW / 2, HUD + 336);
-  ctx.restore();
 }
 // title-screen layout offsets (logical px) that make room for the HIGH SCORES button
 const TITLE_SHIFT = { prompt: 474, lineup: 26, box: 8 };
@@ -2077,7 +2063,7 @@ function render(dt) {
   FX.shake = Math.max(0, FX.shake - dt * 40);
   let sx = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0, sy = FX.shake > 0.3 ? rand(-1, 1) * FX.shake * 0.5 : 0;
   if (NUDGE.bump > 0) { sx += NUDGE.dir * -4 * NUDGE.bump; sy += (NUDGE.dir === 0 ? 4 : 2) * NUDGE.bump; }
-  ctx.save(); ctx.translate(sx, sy);
+  ctx.save(); ctx.translate(sx, sy); applyCamera();
   if (G.acid) drawAcid(dt); else { drawTable(dt); if (G.acidFade > 0) drawAcidFade(dt); }
   if (G.mode === 'play' || G.mode === 'bonus' || G.mode === 'paused') for (const b of G.balls) if (b.state !== 'gone') drawBall(b);
   if (G.acid) drawAcidTop(dt);
@@ -2136,6 +2122,7 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   Audio.init();
   if (e.code === 'KeyM') { Audio.toggleMute(); return; }
+  if (G.mode === 'play' && (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') && OD.meter >= 100 && !OD.active) { activateOverdrive(); }
   if (G.mode === 'play' && (e.code === 'ArrowUp' || e.code === 'KeyN')) { doNudge(0); return; }
   if (G.mode === 'play' && (e.code === 'Comma' || e.code === 'Period')) { doNudge(e.code === 'Comma' ? -1 : 1); return; }
   if (G.mode === 'initials') {
@@ -2183,7 +2170,9 @@ function onPointerDown(x, y, id) {
   if (RULES.open) { closeRules(); return; }
   if (CARD.preview) { CARD.preview = false; return; }
   if (G.mode === 'paused') { if (inRect(PAUSE_RULES_BTN, x, y)) { openRules('paused'); return; } G.mode = 'play'; return; }
+  if (G.mode === 'play' && !G.acid && inRect({ x: OD_BTN.x, y: OD_BTN.y + HUD, w: OD_BTN.w, h: OD_BTN.h }, x, y) && OD.meter >= 100 && !OD.active) { activateOverdrive(); return; }
   if (G.mode === 'title' || G.mode === 'attract') {
+    if (inRect(PLAY_BTN, x, y)) { anyStart(); return; }
     if (inRect(TITLE_HS_BTN, x, y)) { openMenuScores(); return; }
     if (inRect(TITLE_RULES_BTN, x, y)) { openRules('title'); return; }
     for (let i = 0; i < 5; i++) if (inRect(crewSlot(i), x, y)) { G.mode = 'title'; crewSelect(i); return; }
@@ -2245,6 +2234,7 @@ window.HJ = {
   get mode() { return G.mode; }, set mode(m) { G.mode = m; },
   get V3() { return { CREW, PERKS, crewSelect, RUN, PLUNGE, KICK, SPIN, RAID, raidStart, DMD, dmdShow, RULES, openRules, closeRules, dailyGoals, utcDay, DAILY, badges, dailyCheck,
     renderScoreCard, scoreCardDataURL, saveScoreCard, CARD, CARD_BTN, SHARE_BTN_L, TITLE_HS_BTN, TITLE_RULES_BTN, PAUSE_RULES_BTN, crewSlot, kickbackFire, spinnerPass, plungeDragStart, plungeDragMove, plungerRelease, comboWindow }; },
+  get V4() { return { PLAY_BTN, OD_BTN, OD, CAM, GI, CROSS, MINI, hudPortrait, arrowInsertState, activateOverdrive, odCharge, camPunch, giStart, crossShot }; },
   get V2() { return { NUDGE, RIVAL, CHAL, VQ, HITSTOP, FX, doNudge, nudgeZone, parseChallenge, shareUrl, shareLink, rivalNext, rivalLabel, stickerCut, comboMult, SHARE_BTN, shareVisible, lightPool }; },
 };
 
@@ -2595,10 +2585,10 @@ function spinnerPass(b) {
   const sp = Math.hypot(b.vx, b.vy);
   const n = clamp(Math.round(sp / 230), 2, 12);
   SPIN.vel = Math.min(60, 14 + sp / 45) * (b.vy < 0 ? 1 : -1); SPIN.flash = 1;
-  const per = Math.round(3000 * leanBoost());
+  const per = Math.round(3000 * leanBoost() * odBoost());
   let pts = 0;
   for (let k = 0; k < n; k++) { pts += addScore(per); SPINQ.push(0.035 * k); }
-  SPIN.total += n; RUN.spins += n; G.stats.spins = (G.stats.spins || 0) + n;
+  SPIN.total += n; RUN.spins += n; odCharge(4); G.stats.spins = (G.stats.spins || 0) + n;
   const jr = Math.max(1, Math.round(n / 3 * leanBoost()));
   addJrok(jr, SPIN.x + 40, SPIN.y);
   pop(SPIN.x + 70, SPIN.y - 30, 'SPINNER x' + n + ' +' + fmt(Math.round(pts * mult() / 10) * 10), DIAMOND);
@@ -2629,7 +2619,7 @@ function raidStart(shot) {
   dailyCheck();
   return true;
 }
-function raidValue() { return Math.round(lerp(RAID.start, RAID.floor, clamp(1 - RAID.t / RAID.dur, 0, 1)) * leanBoost() / 10) * 10; }
+function raidValue() { return Math.round(lerp(RAID.start, RAID.floor, clamp(1 - RAID.t / RAID.dur, 0, 1)) * leanBoost() * (OD.active ? 2 : 1) * odBoost() / 10) * 10; }
 function raidEnd(cashed, v) {
   RAID.on = false; RAID.cool = 28; RAID.shots = 0;
   RAID.last = { cashed, v: v || 0 };
@@ -2760,11 +2750,13 @@ const RULE_LINES = [
   ['HURRY-UP', 'BLOCK RAID: a flashing shot holds a decaying jackpot for 15 seconds. Hit it before time runs out.'],
   ['ACID TRIP', 'Reach the score threshold to enter the 30-second acid bonus table. Draining there never costs a ball.'],
   ['CREW', 'Pick your Junkie on the title screen (Left / Right). Each one has a perk.'],
+  ['UPPER FLIPPER', 'The upper-right mini-flipper follows the right flipper. Smack the ball into the CROSS target on the upper left.'],
+  ['OVERDRIVE', 'Shots, combos, spinners, bumpers and cross-shots charge OVERDRIVE. At 100%, press Shift or E, or tap the meter, for 10s of 2x scoring plus your Junkie boost.'],
 ];
 const RULES_CLOSE = { x: 200, y: HUD + 800, w: 200, h: 52 };
-const TITLE_RULES_BTN = { x: 312, y: HUD + 532, w: 200, h: 52 };
+const TITLE_RULES_BTN = { x: 312, y: HUD + 546, w: 200, h: 50 };
 const PAUSE_RULES_BTN = { x: 180, y: HUD + 580, w: 240, h: 54 };
-const TITLE_HS_BTN = { x: 88, y: HUD + 532, w: 210, h: 52 };
+const TITLE_HS_BTN = { x: 88, y: HUD + 546, w: 210, h: 50 };
 function drawRules() {
   if (!RULES.open) return;
   ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.92)'; ctx.fillRect(0, 0, LW, LH);
@@ -2869,7 +2861,7 @@ function drawBanner(dt) {
 }
 
 // ---- title crew selector
-const CREW_Y = HUD + 372;
+const CREW_Y = HUD + 318;
 function crewSlot(i) { return { x: 40 + i * 104, y: CREW_Y, w: 96, h: 118 }; }
 function drawCrewSelector() {
   ctx.save(); ctx.textAlign = 'center';
@@ -2899,14 +2891,15 @@ function drawSmallBtn(r, label, primary) {
 }
 function drawTitleV3() {
   ctx.save();
-  ctx.fillStyle = 'rgba(5,6,5,0.94)'; ctx.fillRect(0, HUD + 344, LW, TH - 344);
+  ctx.fillStyle = '#050605'; ctx.fillRect(0, HUD + 300, LW, TH - 300);
   drawCrewSelector();
+  drawPlayBtn();
   drawSmallBtn(TITLE_HS_BTN, 'HIGH SCORES', true);
   drawSmallBtn(TITLE_RULES_BTN, 'HOW TO PLAY', false);
-  ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.85)'; ctx.fillRect(30, HUD + 596, LW - 60, 146); ctx.strokeStyle = '#30382b'; ctx.lineWidth = 2; ctx.strokeRect(30, HUD + 596, LW - 60, 146);
-  drawDailyPanel(HUD + 618, false);
+  ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.85)'; ctx.fillRect(30, HUD + 610, LW - 60, 146); ctx.strokeStyle = '#30382b'; ctx.lineWidth = 2; ctx.strokeRect(30, HUD + 610, LW - 60, 146);
+  drawDailyPanel(HUD + 632, false);
   ctx.restore();
-  for (let k = 0; k < 5; k++) { const img = IMG['cut' + k]; if (!img) continue; ctx.save(); ctx.globalAlpha = k === CREW.sel ? 0.95 : 0.45; ctx.drawImage(img, 10 + k * 116, HUD + 770 + (k % 2) * 14, 150, 150); ctx.restore(); }
+  for (let k = 0; k < 5; k++) { const img = IMG['cut' + k]; if (!img) continue; ctx.save(); ctx.globalAlpha = k === CREW.sel ? 0.95 : 0.45; ctx.drawImage(img, 10 + k * 116, HUD + 778 + (k % 2) * 12, 146, 146); ctx.restore(); }
   if (CHAL.on) drawPill('CHALLENGE FROM ' + challengeBy() + ' · BEAT ' + fmt(CHAL.score), LW / 2, HUD + 436, PINK, 520);
   ctx.restore();
 }
@@ -3095,8 +3088,391 @@ function v3Sensors(b, px, py) {
   if (KICK.lit && KICK.cool <= 0 && b.x < 58 && b.x > 20 && b.y > 940 && b.vy > 0 && !G.acid) kickbackFire(b);
 }
 
+
+// ==================================================================== V4 UPGRADES
+// Full arcade visual overhaul + upper mini-flipper / cross-shot + crew Overdrive + camera punch + GI lightshow.
+
+const PLAY_BTN = { x: 175, y: HUD + 470, w: 250, h: 58 };
+const OD_BTN = { x: 214, y: 918, w: 172, h: 28 };
+function drawPlayBtn() {
+  const r = PLAY_BTN, pulse = 0.55 + 0.45 * Math.sin(G.time * 3.2);
+  ctx.save();
+  ctx.fillStyle = 'rgba(204,255,0,0.18)';
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = LIME; ctx.lineWidth = 4;
+  if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 16 + pulse * 14; }
+  ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.shadowBlur = 0;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = LIME; ctx.font = '36px ' + FONT;
+  ctx.fillText('PLAY', r.x + r.w / 2, r.y + r.h / 2 + 2);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+}
+Object.assign(MENU_HS_BTN, TITLE_HS_BTN);
+
+function hudPortrait() {
+  if (G.mode === 'play' || G.mode === 'paused' || G.mode === 'bonus') {
+    if (G.md) return G.md.id;
+    if (FX.cut && FX.cut.t < FX.cut.dur) return FX.cut.i;
+    if (FX.chars && FX.chars.length) return FX.chars[0].i;
+  }
+  return CREW.sel;
+}
+
+function installMiniFlipper() {
+  if (T.mini && T.flippers.includes(T.mini)) return;
+  const f = { side: 1, mini: true, px: 508, py: 236, len: 32, r0: 8, r1: 5,
+    rest: Math.PI - 0.42, up: Math.PI + 0.55, a: 0, w: 0, held: false };
+  f.a = f.rest;
+  T.mini = f;
+  T.flippers.push(f);
+}
+installMiniFlipper();
+
+const CROSS = { x: 108, y: 198, r: 26, cool: 0, flash: 0, hits: 0 };
+const MINI = { hitT: -99 };
+
+const OD = { meter: 0, active: false, t: 0, dur: 10, readyAnnounced: false, acidBoost: 0, activations: 0, charges: 0 };
+const CAM = { z: 1, t: 0, dur: 0.45, cx: LW / 2, cy: HUD + 520, peak: 1.04, count: 0 };
+const GI = { kind: 'idle', t: 0, dur: 0, color: LIME, color2: '#7a3cff', sweep: 0 };
+
+function odCharge(n) {
+  if (OD.active || G.mode !== 'play' || G.acid) return;
+  const before = OD.meter;
+  OD.meter = clamp(OD.meter + n, 0, 100);
+  OD.charges++;
+  if (before < 100 && OD.meter >= 100 && !OD.readyAnnounced) {
+    OD.readyAnnounced = true;
+    Audio.S.odcharge();
+    dmdShow('OVERDRIVE READY', 'SHIFT / E / TAP', GOLD, 1.4);
+  }
+}
+function odBoost() { return OD.active && CREW.sel === 4 ? 2 : 1; }
+
+function giStart(kind, color, color2, dur) {
+  if (G.acid) return;
+  GI.kind = kind; GI.color = color; GI.color2 = color2 || color; GI.t = 0; GI.dur = dur || 1.6; GI.sweep = 0;
+}
+function camPunch(x, y, peak) {
+  CAM.count++;
+  if (headless || VQ.reduce) { CAM.z = 1; return; }
+  CAM.t = 0; CAM.dur = 0.45; CAM.peak = peak || 1.042;
+  CAM.cx = x == null ? LW / 2 : x;
+  CAM.cy = y == null ? HUD + 480 : y + HUD;
+}
+function camUpdate(dt) {
+  if (CAM.t >= CAM.dur) { CAM.z = 1; return; }
+  CAM.t += dt;
+  const k = clamp(CAM.t / CAM.dur, 0, 1);
+  const env = k < 0.18 ? (k / 0.18) : Math.pow(1 - (k - 0.18) / 0.82, 1.6);
+  CAM.z = 1 + (CAM.peak - 1) * Math.max(0, env);
+  if (k >= 1) CAM.z = 1;
+}
+
+function activateOverdrive() {
+  if (G.mode !== 'play' || G.acid || OD.active || OD.meter < 100) return false;
+  OD.active = true; OD.t = OD.dur; OD.meter = 0; OD.readyAnnounced = false; OD.activations++;
+  const who = CREW.sel;
+  const boosts = [
+    '2X SCORING + $JROK ROCK FRENZY',
+    '2X SCORING + COMBO TIMER FROZEN',
+    '2X SCORING + KICKBACK + BALL SAVE',
+    '2X SCORING + ACID TRIP CHARGING',
+    '2X SCORING + DOUBLE SPINNER & RAID',
+  ];
+  callout('CREW OVERDRIVE', CHARS[who].nick + ' · ' + boosts[who], CHARS[who].color, 1.8);
+  charPop(who, 'CREW OVERDRIVE');
+  stickerCut(who, 'OVERDRIVE');
+  dmdShow('CREW OVERDRIVE', CHARS[who].nick, CHARS[who].color, 2.0);
+  Audio.S.overdrive();
+  giStart('overdrive', '#b44cff', LIME, 10);
+  camPunch(280, 420, 1.048);
+  hitStop(22); shake(8);
+  if (who === 2) { KICK.lit = true; G.ballSave = Math.max(G.ballSave, 10); }
+  if (who === 1 && G.combo.t > 0) G.combo.t = G.combo.max || comboWindow();
+  return true;
+}
+function endOverdrive() {
+  if (!OD.active) return;
+  OD.active = false; OD.t = 0;
+  Audio.S.odend();
+  dmdShow('OVERDRIVE END', 'METER RESET', '#8a9678', 1.1);
+  if (GI.kind === 'overdrive') { GI.kind = 'idle'; GI.dur = 0; }
+}
+
+function v4StartGame() {
+  OD.meter = 0; OD.active = false; OD.t = 0; OD.readyAnnounced = false; OD.acidBoost = 0;
+  CROSS.cool = 0; CROSS.flash = 0; MINI.hitT = -99;
+  CAM.z = 1; CAM.t = CAM.dur;
+  GI.kind = 'idle'; GI.dur = 0;
+}
+function v4Update(dt) {
+  camUpdate(dt);
+  if (CROSS.cool > 0) CROSS.cool -= dt;
+  if (CROSS.flash > 0) CROSS.flash = Math.max(0, CROSS.flash - dt * 2);
+  if (OD.active) {
+    OD.t -= dt;
+    if (CREW.sel === 3) OD.acidBoost += dt * 220000;
+    if (CREW.sel === 0 && Math.random() < dt * 1.6) spawnRock(true);
+    if (CREW.sel === 1 && G.combo.t > 0) G.combo.t = G.combo.max || comboWindow();
+    if (OD.t <= 0) endOverdrive();
+  }
+  if (OD.acidBoost > 0 && G.score + OD.acidBoost >= G.acidNext && !G.acid && G.mode === 'play') tryAcid();
+  const c = FX.callouts.length ? FX.callouts[FX.callouts.length - 1] : null;
+  if (c && c !== v4Update.seen) {
+    v4Update.seen = c;
+    const t = c.title || '';
+    if (t === 'SUPER SKILL SHOT') { camPunch(280, 520, 1.05); giStart('jackpot', GOLD, CYAN, 1.4); }
+    else if (t === '$JROK JACKPOT' || t === 'CROWN SHOT') { camPunch(280, 500, 1.04); giStart('jackpot', CYAN, GOLD, 1.3); }
+    else if (t === 'SUPER JACKPOT') { camPunch(SAUCER.x, SAUCER.y, 1.05); giStart('super', GOLD, CYAN, 1.6); }
+    else if (t === 'THE TRAP GOT LACED') { camPunch(280, 480, 1.038); }
+    else if (t === 'JUNKIES ASSEMBLE' || t === 'KING OF THE JUNKIES') giStart('multiball', LIME, CYAN, 2.2);
+    else if (t.indexOf('MODE') === 0 || t === 'CLOCKED IN') giStart('mode', AMBER, LIME, 1.6);
+    else if (t.indexOf('BLOCK RAID') === 0) giStart('raid', DANGER, AMBER, 1.8);
+  }
+  if (GI.kind !== 'overdrive' && GI.dur > 0) { GI.t += dt; if (GI.t >= GI.dur) { GI.kind = 'idle'; GI.dur = 0; } }
+  else if (GI.kind === 'overdrive') GI.t += dt;
+  GI.sweep += dt;
+}
+function v4Sensors(b, px, py) {
+  if (b.state !== 'play' || G.acid) return;
+  if (T.mini) {
+    const f = T.mini;
+    const ca = Math.cos(f.a), sa = Math.sin(f.a);
+    const tx = f.px + ca * f.len, ty = f.py + sa * f.len;
+    const abx = tx - f.px, aby = ty - f.py;
+    let t = ((b.x - f.px) * abx + (b.y - f.py) * aby) / (f.len * f.len); t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = f.px + abx * t, qy = f.py + aby * t;
+    if (Math.hypot(b.x - qx, b.y - qy) < b.r + 16) MINI.hitT = G.time;
+  }
+  if (CROSS.cool <= 0 && Math.hypot(b.x - CROSS.x, b.y - CROSS.y) < CROSS.r + b.r && G.time - MINI.hitT < 1.6) crossShot(b);
+}
+function crossShot(b) {
+  CROSS.cool = 0.8; CROSS.flash = 1; CROSS.hits++;
+  const v = addScore(250000, CROSS.x, CROSS.y - 28, 'CROSS-SHOT');
+  addJrok(8, CROSS.x, CROSS.y);
+  odCharge(18);
+  if (G.combo.t > 0) { G.combo.n++; } else { G.combo.n = 0; }
+  G.combo.t = comboWindow(); G.combo.max = comboWindow(); G.combo.last = 'cross';
+  callout('CROSS-SHOT', '+' + fmt(v) + ' · +8 $JROK', CYAN, 1.5);
+  dmdShow('CROSS-SHOT', fmt(v), CYAN, 1.5);
+  Audio.S.crossshot(); shake(7); hitStop(22);
+  camPunch(CROSS.x, CROSS.y, 1.045);
+  burst(CROSS.x, CROSS.y, CYAN, 22, 300);
+  lightPool(CROSS.x, CROSS.y, CYAN, 80, 0.9, 0.6);
+  giStart('jackpot', CYAN, LIME, 1.1);
+  return v;
+}
+
+function arrowInsertState(shot) {
+  const pulse = 0.5 + 0.5 * Math.sin(G.time * 8);
+  if (OD.active) {
+    const wave = 0.5 + 0.5 * Math.sin(G.time * 6 + SHOTS.indexOf(shot) * 0.9);
+    return { state: 'overdrive', col: wave > 0.5 ? '#b44cff' : LIME, on: true, blink: false, a: 0.55 + 0.45 * wave };
+  }
+  if (RAID.on && RAID.shot === shot) {
+    const strobe = Math.sin(G.time * 14) > 0;
+    return { state: 'raid', col: strobe ? DANGER : AMBER, on: true, blink: true, a: strobe ? 1 : 0.35 };
+  }
+  if (G.superLit && shot === 'saucer') return { state: 'super', col: GOLD, on: true, blink: true, a: 0.6 + 0.4 * pulse };
+  if (G.multiball && shot !== 'saucer') return { state: 'jackpot', col: G.wizard ? GOLD : CYAN, on: true, blink: true, a: 0.55 + 0.45 * pulse };
+  if (G.lockLit && (shot === 'saucer' || shot.includes('ramp'))) return { state: 'lock', col: shot === 'saucer' ? GOLD : CYAN, on: true, blink: true, a: 0.55 + 0.45 * pulse };
+  if (G.md) {
+    let hit = false;
+    if (G.md.id === 1 && G.ghost.shot === shot) hit = true;
+    if ((G.md.id === 2 || G.md.id === 4) && shot !== 'saucer') hit = true;
+    if (G.md.id === 3 && G.md.hit && !G.md.hit[shot]) hit = true;
+    if (G.md.id === 0) hit = true;
+    if (hit) return { state: 'mode', col: G.md.id % 2 ? AMBER : LIME, on: true, blink: true, a: 0.55 + 0.45 * pulse };
+  }
+  if (G.modeLit && shot === 'saucer') return { state: 'mode', col: AMBER, on: true, blink: true, a: 0.6 + 0.4 * pulse };
+  return { state: 'idle', col: '#6d7a48', on: false, blink: false, a: 0.55 };
+}
+
+function drawArrowInserts() {
+  for (const s of SHOTS) {
+    const [x, y] = SHOT_POS[s];
+    const st = arrowInsertState(s);
+    const dir = s === 'lorbit' ? -Math.PI / 2 - 0.18 : s === 'rorbit' ? -Math.PI / 2 + 0.18 : -Math.PI / 2;
+    const size = 13;
+    ctx.save();
+    ctx.translate(x, y + HUD + 28);
+    ctx.rotate(dir + Math.PI / 2);
+    ctx.fillStyle = '#070806';
+    ctx.beginPath(); ctx.moveTo(0, -size * 1.55); ctx.lineTo(size * 1.15, size * 0.85); ctx.lineTo(-size * 1.15, size * 0.85); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#1c2118'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.globalAlpha = st.on ? st.a : 0.28;
+    ctx.fillStyle = st.col;
+    ctx.beginPath(); ctx.moveTo(0, -size * 1.15); ctx.lineTo(size * 0.78, size * 0.55); ctx.lineTo(-size * 0.78, size * 0.55); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = st.on ? 0.85 : 0.25;
+    ctx.strokeStyle = st.on ? '#fff' : '#6a735c'; ctx.lineWidth = 1.2; ctx.stroke();
+    if (st.on && !headless) { ctx.globalCompositeOperation = 'lighter'; glowAt(st.col, 0, 0, size * 2.8, 0.45 * st.a); }
+    ctx.restore();
+  }
+}
+
+function drawMiniFlipper() {
+  if (!T.mini || G.acid) return;
+  const f = T.mini;
+  const ca = Math.cos(f.a), sa = Math.sin(f.a), x0 = f.px, y0 = f.py + HUD, x1 = x0 + ca * f.len, y1 = y0 + sa * f.len;
+  const nx = -sa, ny = ca;
+  const shape = (pad) => { ctx.beginPath(); ctx.arc(x0, y0, f.r0 + pad, Math.atan2(ny, nx), Math.atan2(-ny, -nx)); ctx.arc(x1, y1, f.r1 + pad, Math.atan2(-ny, -nx), Math.atan2(ny, nx)); ctx.closePath(); };
+  ctx.save();
+  ctx.save(); ctx.translate(3, 5); shape(1); ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill(); ctx.restore();
+  shape(2); ctx.fillStyle = '#10120e'; ctx.fill();
+  shape(0); ctx.fillStyle = f.held ? '#e9ff8a' : '#b6d84a'; ctx.fill();
+  ctx.strokeStyle = CYAN; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(x0, y0, 3.2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+function drawCrossTarget() {
+  if (G.acid) return;
+  const x = CROSS.x, y = CROSS.y + HUD;
+  ctx.save();
+  ctx.fillStyle = '#0a0c08'; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.fill();
+  ctx.strokeStyle = CROSS.flash > 0 ? '#fff' : CYAN; ctx.lineWidth = 3;
+  if (CROSS.flash > 0 && !headless) { ctx.shadowColor = CYAN; ctx.shadowBlur = 14; }
+  ctx.beginPath(); ctx.arc(x, y, 13, 0, 7); ctx.stroke(); ctx.shadowBlur = 0;
+  ctx.font = '8px ' + FONT; ctx.textAlign = 'center'; ctx.fillStyle = CYAN; ctx.fillText('CROSS', x, y + 28);
+  ctx.restore();
+}
+
+function drawAcrylicRamps() {
+  const ramp = (path, col) => {
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const tr = (ox, oy) => { ctx.beginPath(); path.forEach(([x, y], i) => { const yy = y + HUD + (oy || 0); const xx = x + (ox || 0); i ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); }); };
+    ctx.globalAlpha = 0.38; ctx.strokeStyle = '#000'; ctx.lineWidth = 36; tr(7, 10); ctx.stroke();
+    ctx.globalAlpha = 0.28; ctx.strokeStyle = col; ctx.lineWidth = 26; tr(0, 0); ctx.stroke();
+    ctx.globalAlpha = 0.16; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 10; tr(-2, -2); ctx.stroke();
+    ctx.globalAlpha = 0.95;
+    for (const off of [-11, 11]) {
+      ctx.strokeStyle = '#8d9488'; ctx.lineWidth = 4.2; tr(off, 0); ctx.stroke();
+      ctx.strokeStyle = '#f2f6ea'; ctx.lineWidth = 1.3; tr(off - 1.1, -1.2); ctx.stroke();
+      ctx.strokeStyle = '#3a4036'; ctx.lineWidth = 1; tr(off + 1.2, 1.3); ctx.stroke();
+    }
+    ctx.restore();
+  };
+  ramp(RAMP_L, LIME); ramp(RAMP_R, PINK);
+}
+
+function drawBumperSkirts() {
+  if (G.acid) return;
+  const t = G.time;
+  T.bumpers.forEach((c, i) => {
+    const x = c.x, y = c.y + HUD, fl = c.flash;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    glowAt(i === 2 ? AMBER : LIME, x, y + 16, 54 + fl * 16, 0.22 + fl * 0.35);
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = 0.28 + fl * 0.25;
+    ctx.fillStyle = i === 2 ? 'rgba(255,180,60,0.55)' : 'rgba(204,255,0,0.45)';
+    ctx.beginPath(); ctx.arc(x, y, c.r + 7, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.8;
+    ctx.strokeStyle = fl > 0.2 ? '#fff' : (i === 2 ? AMBER : LIME); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, c.r + 5, 0, Math.PI * 2); ctx.stroke();
+    for (let k = 0; k < 8; k++) {
+      const a = k / 8 * Math.PI * 2 + t * 0.4;
+      ctx.fillStyle = k % 2 ? '#fff' : LIME; ctx.globalAlpha = 0.45 + 0.35 * Math.sin(t * 5 + k);
+      ctx.beginPath(); ctx.arc(x + Math.cos(a) * (c.r + 5), y + Math.sin(a) * (c.r + 5), 1.6, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+  });
+}
+
+function drawChromePosts() {
+  if (G.acid) return;
+  const posts = [];
+  [150, 215, 280, 345, 410].forEach(x => { posts.push([x, 96]); posts.push([x, 140]); });
+  [[100, 792], [100, 876], [164, 922], [460, 792], [460, 876], [396, 922]].forEach(p => posts.push(p));
+  for (const [x, y] of posts) {
+    const yy = y + HUD;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x + 2, yy + 3, 8, 6, 0, 0, 7); ctx.fill();
+    const g = ctx.createRadialGradient(x - 2, yy - 2, 1, x, yy, 7);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#c5ccc0'); g.addColorStop(1, '#4a5048');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, yy, 6.2, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(x, yy, 8.2, 0, 7); ctx.stroke();
+    ctx.strokeStyle = 'rgba(30,30,30,0.9)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(x, yy, 9.4, 0, 7); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawGlassAndRails() {
+  if (G.acid) return;
+  ctx.save();
+  const lg = ctx.createLinearGradient(0, 0, 18, 0); lg.addColorStop(0, 'rgba(0,0,0,0.55)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = lg; ctx.fillRect(0, HUD, 18, TH);
+  const rg = ctx.createLinearGradient(LW, 0, LW - 18, 0); rg.addColorStop(0, 'rgba(0,0,0,0.55)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rg; ctx.fillRect(LW - 18, HUD, 18, TH);
+  ctx.fillStyle = 'rgba(180,190,170,0.18)'; ctx.fillRect(2, HUD, 2, TH); ctx.fillRect(LW - 4, HUD, 2, TH);
+  ctx.globalAlpha = 0.07;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.moveTo(40, HUD); ctx.lineTo(150, HUD); ctx.lineTo(520, HUD + TH); ctx.lineTo(400, HUD + TH); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = 0.035;
+  ctx.beginPath(); ctx.moveTo(200, HUD); ctx.lineTo(250, HUD); ctx.lineTo(600, HUD + TH); ctx.lineTo(540, HUD + TH); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function drawGI() {
+  if (G.acid || GI.kind === 'idle') return;
+  const life = GI.kind === 'overdrive' ? 1 : clamp(1 - GI.t / GI.dur, 0, 1);
+  if (life <= 0) return;
+  const sweep = (Math.sin(GI.sweep * 1.6) * 0.5 + 0.5);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
+  ctx.globalCompositeOperation = 'lighter';
+  const gx = lerp(40, LW - 40, sweep);
+  const g = ctx.createRadialGradient(gx, HUD + 280, 30, gx, HUD + 420, 520);
+  g.addColorStop(0, hexA(GI.color, 0.16 * life));
+  g.addColorStop(0.55, hexA(GI.color2, 0.07 * life));
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, HUD, LW, TH);
+  ctx.restore();
+}
+
+function drawOverdriveMeter() {
+  if (G.acid || !(G.mode === 'play' || G.mode === 'paused')) return;
+  const r = OD_BTN;
+  const ready = !OD.active && OD.meter >= 100;
+  const frac = OD.active ? clamp(OD.t / OD.dur, 0, 1) : OD.meter / 100;
+  ctx.save();
+  ctx.fillStyle = 'rgba(5,6,5,0.82)'; ctx.fillRect(r.x, r.y + HUD, r.w, r.h);
+  ctx.fillStyle = OD.active ? '#b44cff' : ready ? GOLD : LIME;
+  ctx.globalAlpha = 0.85;
+  ctx.fillRect(r.x + 2, r.y + HUD + 2, (r.w - 4) * frac, r.h - 4);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = ready ? GOLD : OD.active ? '#d7a6ff' : '#3a4433';
+  ctx.lineWidth = ready ? 2.5 : 1.5;
+  if (ready && !headless) { ctx.shadowColor = GOLD; ctx.shadowBlur = 10 + 8 * Math.abs(Math.sin(G.time * 6)); }
+  ctx.strokeRect(r.x, r.y + HUD, r.w, r.h); ctx.shadowBlur = 0;
+  ctx.font = '11px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = ready || OD.active ? '#050605' : PAPER;
+  const label = OD.active ? 'OVERDRIVE ' + Math.ceil(OD.t) : ready ? 'OVERDRIVE READY' : 'OVERDRIVE ' + Math.floor(OD.meter) + '%';
+  ctx.fillText(label, r.x + r.w / 2, r.y + HUD + r.h / 2 + 1);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+}
+
+function drawV4Playfield() {
+  if (G.acid) return;
+  drawGI();
+  drawBumperSkirts();
+  drawChromePosts();
+  drawArrowInserts();
+  drawCrossTarget();
+  drawMiniFlipper();
+  drawOverdriveMeter();
+}
+function drawV4Glass() { drawGlassAndRails(); if (!G.acid) drawAcrylicRamps(); }
+
+function applyCamera() {
+  if (CAM.z <= 1.001 || G.acid) return;
+  const cx = CAM.cx, cy = CAM.cy;
+  ctx.translate(cx, cy); ctx.scale(CAM.z, CAM.z); ctx.translate(-cx, -cy);
+}
+
 // boot (after all feature blocks are initialised)
-buildTable(); buildAcid();
+buildTable(); buildAcid(); installMiniFlipper();
 HS = loadScores(); NET.pend = loadPending().length;
 newGameState();
 Audio.startSynth();

@@ -385,6 +385,37 @@ def('skillshot', 'main', 2, 0.95, (v, R) => { // skill shot / super skill shot: 
   ns.forEach((f, i) => glassNote(o, 0.28 + i * 0.08, f, 0.4, 0.3)); sub808(o, 0.25, 150, 40, 0.6, 0.85, 2.5); if (v) add(o, airhorn(0.4, 466, R, [[0, 0.3]]), 0.3, 0.5); return o;
 });
 
+// ---------------------------------------------------------------- v4 one-shot SFX (crew overdrive, upper mini-flipper, cross-shot)
+def('odcharge', 'main', 1, 0.7, (v, R) => { // overdrive meter hits 100%: short rising coil whine + crystal ping
+  const o = mk(0.42); let ph = 0;
+  for (let i = 0; i < o.length; i++) { const t = i / SR, fq = 280 + 980 * (t / 0.42); ph += fq / SR; o[i] = sat(Math.sin(TAU * ph) + 0.25 * Math.sin(TAU * ph * 2), 1.3) * 0.42 * sm(t / 0.02) * sm((0.42 - t) / 0.08); }
+  glassNote(o, 0.28, 1760, 0.28, 0.35); return o;
+});
+def('overdrive', 'main', 1, 0.95, (v, R) => { // crew overdrive trigger: power-up riser + solenoid slam + scratch + 808
+  const o = mk(1.05); let ph = 0;
+  for (let i = 0; i < o.length; i++) { const t = i / SR, fq = 140 + 720 * Math.min(1, t / 0.35); ph += fq / SR; o[i] += sat(Math.sin(TAU * ph) + 0.3 * ((ph % 1) * 2 - 1), 1.5) * 0.38 * sm(t / 0.015) * Math.exp(-Math.max(0, t - 0.4) / 0.28); }
+  noiseBurst(o, 0, 0.03, 0.8, 1600, 0.8, 2, R, 0.004); sub808(o, 0.02, 170, 42, 0.55, 0.85, 2.4);
+  add(o, scratchTransform(R, 1, 0.35), 0.18, 0.55); glassNote(o, 0.32, 1318, 0.35, 0.28); glassNote(o, 0.42, 1976, 0.32, 0.22); return o;
+});
+def('odend', 'main', 1, 0.8, (v, R) => { // overdrive end: short falling whoosh + tape dip
+  const o = mk(0.55); let ph = 0;
+  for (let i = 0; i < o.length; i++) { const t = i / SR, fq = 900 * Math.exp(-t / 0.22); ph += fq / SR; o[i] = sat(Math.sin(TAU * ph), 1.2) * 0.4 * sm(t / 0.01) * Math.exp(-t / 0.2); }
+  const f = SVF();
+  for (let i = 0; i < o.length; i++) { const t = i / SR; o[i] += f(R() * 2 - 1, 2400 * Math.exp(-t / 0.25) + 300, 1.1, 0) * 0.35 * sm(t / 0.02) * Math.exp(-t / 0.16); }
+  return o;
+});
+def('miniflip', 'main', 2, 0.7, (v, R) => { // upper mini-flipper snap: tight plastic clack + spring tick
+  const o = mk(0.12), p = 1 + v * 0.08;
+  noiseBurst(o, 0, 0.008, 0.9, 3200 * p, 1.1, 2, R, 0.002);
+  modal(o, 0, [[780 * p, 0.025, 0.7], [1680 * p, 0.016, 0.35], [240, 0.03, 0.4]]);
+  return o;
+});
+def('crossshot', 'main', 1, 0.9, (v, R) => { // upper cross-shot: bright chime pair + sparkle + light 808
+  const o = mk(0.7); glassNote(o, 0, 1568, 0.4, 0.45); glassNote(o, 0.07, 2093, 0.38, 0.4); glassNote(o, 0.14, 2637, 0.32, 0.28);
+  for (let k = 0; k < 6; k++) modal(o, 0.16 + R() * 0.25, [[4800 + R() * 3000, 0.025, 0.08]]);
+  sub808(o, 0, 150, 50, 0.22, 0.45, 2.2); return o;
+});
+
 // ---------------------------------------------------------------- public API
 function render(name, v) {
   const d = DEFS[name]; if (!d) throw new Error('no sound ' + name);
