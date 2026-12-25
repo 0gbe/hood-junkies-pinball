@@ -38,6 +38,7 @@ const CHARS = [
 const IMG = {};
 const assetList = {
   logo: 'assets/game/brand_stickers_logo.png', rock: 'assets/game/jrok-rock.png', wordmark: 'assets/game/wordmark.png',
+  playfield: 'assets/game/playfield_v5.webp', backglass: 'assets/game/backglass_v5.webp',
 };
 CHARS.forEach((c, i) => {
   assetList['p' + i] = `assets/game/${c.key}.jpg`;
@@ -1503,66 +1504,42 @@ function buildStatic() {
   const sc = VS * DPR;
   let x2; [staticLayer, x2] = mkLayer(LW, TH, sc);
   const R = seeded(1337);
-  // base grime
-  const g = x2.createLinearGradient(0, 0, 0, TH); g.addColorStop(0, '#0e130a'); g.addColorStop(0.5, '#0a0d08'); g.addColorStop(1, '#050605');
-  x2.fillStyle = g; x2.fillRect(0, 0, LW, TH);
-  // brick wall
-  x2.save(); x2.globalAlpha = 0.5;
-  for (let row = 0; row < TH / 26; row++) for (let col = -1; col < LW / 58 + 1; col++) {
-    const x = col * 58 + (row % 2 ? 29 : 0), y = row * 26, v = 16 + Math.floor(R() * 14);
-    x2.fillStyle = `rgb(${v + 6},${v + 8},${v})`; x2.fillRect(x + 2, y + 2, 54, 22);
-    if (R() < 0.08) { x2.fillStyle = 'rgba(122,59,29,0.35)'; x2.fillRect(x + 2, y + 2, 54, 22); }
+  // v5: custom illustrated playfield deck art (street-art / graffiti mural), with the old brick wall as fallback
+  if (IMG.playfield) {
+    x2.drawImage(IMG.playfield, 0, 0, LW, TH);
+    // gentle overall tone so hardware and the ball read crisply
+    x2.fillStyle = 'rgba(6,2,14,0.16)'; x2.fillRect(0, 0, LW, TH);
+    // darker, moodier lower playfield (flipper zone) so the silver ball and flippers pop
+    const lz = x2.createLinearGradient(0, 560, 0, 1000); lz.addColorStop(0, 'rgba(4,1,10,0)'); lz.addColorStop(0.55, 'rgba(4,1,10,0.42)'); lz.addColorStop(1, 'rgba(4,1,10,0.62)');
+    x2.fillStyle = lz; x2.fillRect(0, 560, LW, TH - 560);
+    // spotlight pools
+    for (const [sx, sy, sr, col] of [[280, 250, 260, 'rgba(204,255,0,0.10)'], [120, 520, 200, 'rgba(255,63,216,0.08)'], [450, 520, 200, 'rgba(167,77,255,0.10)']]) {
+      const sp = x2.createRadialGradient(sx, sy, 10, sx, sy, sr); sp.addColorStop(0, col); sp.addColorStop(1, 'rgba(0,0,0,0)'); x2.fillStyle = sp; x2.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
+    }
+  } else {
+    const g = x2.createLinearGradient(0, 0, 0, TH); g.addColorStop(0, '#0e130a'); g.addColorStop(0.5, '#0a0d08'); g.addColorStop(1, '#050605');
+    x2.fillStyle = g; x2.fillRect(0, 0, LW, TH);
   }
-  x2.restore();
-  // soot / grime blotches
-  for (let i = 0; i < 70; i++) { const x = R() * LW, y = R() * TH, r = 20 + R() * 90; const rg = x2.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, 'rgba(0,0,0,0.45)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); x2.fillStyle = rg; x2.fillRect(x - r, y - r, r * 2, r * 2); }
-  // toxic green kitchen glow from the centre (the cook lights the block)
-  const cg = x2.createRadialGradient(280, 620, 10, 280, 620, 420); cg.addColorStop(0, 'rgba(204,255,0,0.16)'); cg.addColorStop(0.5, 'rgba(120,200,0,0.05)'); cg.addColorStop(1, 'rgba(0,0,0,0)');
-  x2.fillStyle = cg; x2.fillRect(0, 0, LW, TH);
-  // spray splats
-  for (let i = 0; i < 9; i++) splat(x2, 40 + R() * 480, 200 + R() * 700, 6 + R() * 16, ['rgba(204,255,0,0.10)', 'rgba(255,63,216,0.08)', 'rgba(34,230,255,0.07)'][i % 3], R);
-  // graffiti tags (real Hood Junkies phrases)
-  graffiti(x2, 'HOOD', 280, 470, 120, -0.08, 'rgba(204,255,0,0.10)', 1, 0, R);
-  graffiti(x2, 'IN THE TRAP WE TRUST', 285, 700, 30, -0.06, LIME, 0.22, 6, R);
-  graffiti(x2, '$JROK', 150, 380, 34, -0.3, PINK, 0.20, 3, R);
-  graffiti(x2, 'TRAP IT. IT COOKS.', 400, 400, 20, 0.22, CYAN, 0.2, 3, R);
-  graffiti(x2, 'THE HOOD DON\'T SLEEP', 290, 860, 18, 0.04, PAPER, 0.16, 2, R);
-  graffiti(x2, '2,222', 455, 520, 22, 0.35, LIME, 0.16, 2, R);
-  graffiti(x2, '💊💉', 120, 520, 22, -0.2, '#fff', 0.25, 0, R);
-  // logo sticker under the trap
-  if (IMG.logo) { x2.save(); x2.globalAlpha = 0.22; x2.translate(280, 590); x2.rotate(-0.12); const w = 150, h = w * IMG.logo.height / IMG.logo.width; x2.drawImage(IMG.logo, -w / 2, -h / 2 - 30, w, h); x2.restore(); }
   // lineup frame (5 junkies) — painted plates
   for (let i = 0; i < 5; i++) { const x = 196 + i * 42, y = 790; x2.fillStyle = 'rgba(0,0,0,0.6)'; x2.beginPath(); x2.arc(x, y, 19, 0, Math.PI * 2); x2.fill(); }
   graffiti(x2, 'THE CREW', 280, 760, 13, 0, PAPER, 0.5, 0, R);
-  // shooter lane floor
-  x2.fillStyle = 'rgba(0,0,0,0.55)'; x2.fillRect(541, 300, 39, 800);
+  // shooter lane floor (v5: brushed dark metal channel with neon edge strips)
+  { const slg = x2.createLinearGradient(541, 0, 580, 0); slg.addColorStop(0, '#1b1d22'); slg.addColorStop(0.5, '#0a0b0e'); slg.addColorStop(1, '#23262c'); x2.fillStyle = slg; x2.fillRect(541, 300, 39, 800);
+    x2.fillStyle = 'rgba(204,255,0,0.35)'; x2.fillRect(542, 300, 1.5, 800); x2.fillStyle = 'rgba(255,63,216,0.35)'; x2.fillRect(577, 300, 1.5, 800); }
   for (let y = 360; y < 1040; y += 40) { x2.fillStyle = 'rgba(204,255,0,0.25)'; x2.beginPath(); x2.moveTo(560, y); x2.lineTo(553, y + 12); x2.lineTo(567, y + 12); x2.fill(); }
   // orbit corridor floors
-  x2.fillStyle = 'rgba(0,0,0,0.35)'; x2.fillRect(22, 282, 52, 290); x2.fillRect(486, 340, 52, 230);
-  // apron (bottom corners)
-  const apron = (pts, txt, tx, ty, rot) => {
-    x2.save(); x2.beginPath(); pts.forEach(([x, y], i) => i ? x2.lineTo(x, y) : x2.moveTo(x, y)); x2.closePath();
-    const ag = x2.createLinearGradient(0, 900, 0, 1100); ag.addColorStop(0, '#1d2216'); ag.addColorStop(1, '#0b0d09'); x2.fillStyle = ag; x2.fill();
-    x2.clip(); for (let i = 0; i < 40; i++) { x2.fillStyle = `rgba(0,0,0,${R() * 0.3})`; x2.fillRect(R() * 600, 900 + R() * 200, 2 + R() * 30, 1 + R() * 3); }
-    graffiti(x2, txt, tx, ty, 13, rot, LIME, 0.8, 0, R, 100); x2.restore();
-  };
-  apron([[64, 912], [188, 984], [188, 1100], [64, 1100]], 'IN THE TRAP', 124, 1030, -0.0);
-  apron([[496, 912], [372, 984], [372, 1100], [496, 1100]], 'WE TRUST', 436, 1030, 0.0);
-  x2.save(); x2.font = `10px ${BODY}`; x2.fillStyle = 'rgba(217,210,182,0.45)'; x2.textAlign = 'center'; x2.fillText('HOODJUNKIES.WORLD', 122, 1062); x2.fillText('@HOOD_JUNKIES', 438, 1062); x2.restore();
+  x2.fillStyle = 'rgba(8,3,18,0.42)'; x2.fillRect(22, 282, 52, 290); x2.fillRect(486, 340, 52, 230);
+  // apron: v5 sculpted metallic lower apron (drawn by v5StaticApron)
+  v5StaticApron(x2, R);
   bakeDepth(x2);
   // walls
   for (const s of T.segs) {
     if (s.draw === 'none' || s.draw === 'drop' || s.draw === 'punch' || s.draw === 'slingface') continue;
-    const col = s.draw === 'gate' ? CYAN : s.draw === 'sling' ? PINK : s.draw === 'post' ? PAPER : LIME;
-    neonStroke(x2, () => { x2.beginPath(); x2.moveTo(s.ax, s.ay); x2.lineTo(s.bx, s.by); }, col, Math.max(2, s.r * 0.9), s.draw === 'arc' ? 8 : 10);
+    if (s.draw === 'gate') { neonStroke(x2, () => { x2.beginPath(); x2.moveTo(s.ax, s.ay); x2.lineTo(s.bx, s.by); }, CYAN, Math.max(2, s.r * 0.9), 10); continue; }
+    v5ChromeRail(x2, s);
   }
-  // sling bodies
-  [[[100, 792], [100, 876], [164, 922]], [[460, 792], [460, 876], [396, 922]]].forEach(p => {
-    x2.save(); x2.beginPath(); x2.moveTo(...p[0]); x2.lineTo(...p[1]); x2.lineTo(...p[2]); x2.closePath();
-    const sg = x2.createLinearGradient(p[0][0], 792, p[2][0], 922); sg.addColorStop(0, '#2a0d24'); sg.addColorStop(1, '#120610'); x2.fillStyle = sg; x2.fill();
-    if (IMG.rock) { x2.clip(); x2.globalAlpha = 0.5; x2.drawImage(IMG.rock, (p[0][0] + p[2][0]) / 2 - 22 - (p[0][0] > 280 ? -10 : 10), 830, 40, 40); }
-    x2.restore();
-  });
+  // sling bodies: v5 solid painted comic-graffiti slingshot plastics
+  v5StaticSlings(x2);
   // $JROK coin lanes (inlanes)
   [[80, 840], [480, 840]].forEach(([x, y]) => { if (IMG.rock) { x2.globalAlpha = 0.85; x2.drawImage(IMG.rock, x - 11, y - 11, 22, 22); x2.globalAlpha = 1; } });
   // saucer hole
@@ -1571,7 +1548,7 @@ function buildStatic() {
   // lane letters plates
   LANES.forEach((x, i) => { x2.fillStyle = 'rgba(0,0,0,0.5)'; x2.beginPath(); x2.arc(x, 165, 13, 0, Math.PI * 2); x2.fill(); });
   // labels
-  const label = (t, x, y, rot = 0, c = PAPER, s = 11) => { x2.save(); x2.translate(x, y); x2.rotate(rot); x2.font = `${s}px ${FONT}`; x2.fillStyle = c; x2.globalAlpha = 0.8; x2.textAlign = 'center'; x2.fillText(t, 0, 0); x2.restore(); };
+  const label = (t, x, y, rot = 0, c = PAPER, s = 11) => { x2.save(); x2.translate(x, y); x2.rotate(rot); x2.font = `${s}px ${FONT}`; x2.textAlign = 'center'; x2.textBaseline = 'middle'; const tw = x2.measureText(t).width; x2.globalAlpha = 0.62; x2.fillStyle = '#05030a'; x2.beginPath(); x2.roundRect ? x2.roundRect(-tw / 2 - 5, -s * 0.75, tw + 10, s * 1.5, 4) : x2.rect(-tw / 2 - 5, -s * 0.75, tw + 10, s * 1.5); x2.fill(); x2.globalAlpha = 0.95; x2.fillStyle = c; x2.fillText(t, 0, 0); x2.restore(); };
   label('FURNACE', 143, 566, 0, LIME); label('KITCHEN', 417, 566, 0, LIME);
   label('STOVES', 280, 385, 0, PAPER, 10);
   label('PUNCH IN', 505, 750, -Math.PI / 2, PAPER, 10);
@@ -1710,6 +1687,8 @@ function drawTable(dt) {
   if (pb && G.mode === 'play' && !headless) { ctx.save(); ctx.font = `11px ${FONT}`; ctx.fillStyle = LIME; ctx.textAlign = 'center'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 6);
     ctx.translate(561, 930 + HUD); ctx.rotate(-Math.PI / 2); ctx.fillText('HOLD SPACE · LAUNCH', 0, 4); ctx.restore(); }
   drawHeatHaze();
+  v5DrawSlingFaces();
+  v5DrawBumpers();
   drawFlippers();
   // ball save lamp (v3: pulsing countdown in the last 3 s)
   drawBallSaveLamp();
@@ -3470,6 +3449,600 @@ function applyCamera() {
   const cx = CAM.cx, cy = CAM.cy;
   ctx.translate(cx, cy); ctx.scale(CAM.z, CAM.z); ctx.translate(-cx, -cy);
 }
+
+
+// =====================================================================
+// v5 — unmistakable visual overhaul: illustrated deck art, arcade cabinet
+// hardware, painted slingshot plastics, 3D flippers/bumpers/ball, backglass
+// title screen and backbox HUD. Rendering only: no physics or geometry changes.
+// =====================================================================
+const V5 = { bolt: null };
+
+function v5RR(c, x, y, w, h, r) {
+  c.beginPath();
+  if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h);
+}
+function v5Bolt(c, x, y, r) {
+  const g = c.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, '#c9d0d6'); g.addColorStop(0.75, '#6b727a'); g.addColorStop(1, '#23262b');
+  c.save();
+  c.fillStyle = 'rgba(0,0,0,0.55)'; c.beginPath(); c.arc(x + 1.2, y + 1.8, r + 1, 0, 7); c.fill();
+  c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  c.strokeStyle = 'rgba(10,10,12,0.9)'; c.lineWidth = 1; c.stroke();
+  c.strokeStyle = 'rgba(20,20,24,0.85)'; c.lineWidth = Math.max(1, r * 0.28); c.beginPath(); c.moveTo(x - r * 0.55, y + r * 0.2); c.lineTo(x + r * 0.55, y - r * 0.2); c.stroke();
+  c.restore();
+}
+function v5MetalGrad(c, x0, y0, x1, y1, stops) {
+  const g = c.createLinearGradient(x0, y0, x1, y1);
+  stops.forEach(([k, col]) => g.addColorStop(k, col));
+  return g;
+}
+const V5_GUNMETAL = [[0, '#15171b'], [0.12, '#4a4f57'], [0.3, '#aeb5bd'], [0.42, '#e8edf1'], [0.52, '#8b929a'], [0.7, '#3c4047'], [0.86, '#6d747c'], [1, '#111317']];
+const V5_CHROME = [[0, '#2b2f35'], [0.15, '#7d858e'], [0.32, '#f4f7fa'], [0.45, '#b9c1c9'], [0.6, '#5a616a'], [0.8, '#cfd6dc'], [1, '#1d2025']];
+
+// ---- static: chrome rails / guides / posts
+function v5ChromeRail(x2, s) {
+  const w = Math.max(2, s.r * 0.9);
+  x2.save(); x2.lineCap = 'round';
+  const line = (ox, oy) => { x2.beginPath(); x2.moveTo(s.ax + ox, s.ay + oy); x2.lineTo(s.bx + ox, s.by + oy); x2.stroke(); };
+  // dark outline + body
+  x2.strokeStyle = '#07080a'; x2.lineWidth = w * 2 + 4.5; line(0, 0);
+  if (s.draw === 'post') {
+    x2.strokeStyle = '#e9edf0'; x2.lineWidth = w * 2 + 1; line(0, 0);
+  } else {
+    const g = x2.createLinearGradient(s.ax - s.ty * w, s.ay + s.tx * w, s.ax + s.ty * w, s.ay - s.tx * w);
+    V5_CHROME.forEach(([k, col]) => g.addColorStop(k, col));
+    x2.strokeStyle = g; x2.lineWidth = w * 2 + 1.2; line(0, 0);
+    // neon under-glow tint on the lower edge (lime left side, magenta right side) for arcade colour
+    const mid = (s.ax + s.bx) / 2;
+    x2.strokeStyle = s.draw === 'sling' ? 'rgba(255,63,216,0.0)' : mid < 300 ? 'rgba(204,255,0,0.55)' : 'rgba(255,63,216,0.5)';
+    x2.lineWidth = 1.4; line(s.ty * w * 0.55, -s.tx * w * 0.55);
+  }
+  // specular highlight toward upper-left
+  x2.strokeStyle = 'rgba(255,255,255,0.85)'; x2.lineWidth = Math.max(0.9, w * 0.32); line(-0.9, -1.1);
+  x2.restore();
+}
+
+// ---- static: sculpted lower apron + cabinet side rails
+function v5StaticApron(x2, R) {
+  // carbon-fibre lower deck across the whole bottom (under the corner aprons)
+  x2.save();
+  x2.beginPath(); x2.rect(16, 1000, 524, 100); x2.clip();
+  const cg = x2.createLinearGradient(0, 1000, 0, 1100); cg.addColorStop(0, 'rgba(18,18,22,0)'); cg.addColorStop(0.25, 'rgba(20,20,25,0.92)'); cg.addColorStop(1, '#0b0b0e');
+  x2.fillStyle = cg; x2.fillRect(16, 1000, 524, 100);
+  x2.globalAlpha = 0.16;
+  for (let y = 1010; y < 1100; y += 6) for (let x = 16 + ((y / 6) % 2) * 6; x < 540; x += 12) { x2.fillStyle = ((x + y) / 6) % 2 ? '#9aa0a8' : '#3a3d44'; x2.fillRect(x, y, 6, 3); }
+  x2.restore();
+
+  const apron = (pts, txt, tx, ty, mirror) => {
+    x2.save();
+    // drop shadow onto the deck
+    x2.save(); x2.translate(mirror ? -4 : 4, 5); x2.beginPath(); pts.forEach(([x, y], i) => i ? x2.lineTo(x, y) : x2.moveTo(x, y)); x2.closePath(); x2.fillStyle = 'rgba(0,0,0,0.55)'; x2.fill(); x2.restore();
+    x2.beginPath(); pts.forEach(([x, y], i) => i ? x2.lineTo(x, y) : x2.moveTo(x, y)); x2.closePath();
+    const ag = x2.createLinearGradient(0, 905, 0, 1100); ag.addColorStop(0, '#34373f'); ag.addColorStop(0.18, '#1d1f25'); ag.addColorStop(0.7, '#141519'); ag.addColorStop(1, '#0a0a0d');
+    x2.fillStyle = ag; x2.fill();
+    x2.save(); x2.clip();
+    // carbon weave
+    x2.globalAlpha = 0.22;
+    for (let y = 905; y < 1100; y += 7) for (let x = ((y / 7) % 2) * 7; x < 600; x += 14) { x2.fillStyle = ((x + y) / 7) % 2 ? '#a4abb3' : '#2c2f35'; x2.fillRect(x, y, 7, 3.5); }
+    x2.globalAlpha = 1;
+    // glossy sheen sweep
+    const sh = x2.createLinearGradient(mirror ? 500 : 60, 920, mirror ? 380 : 190, 1060); sh.addColorStop(0, 'rgba(255,255,255,0.16)'); sh.addColorStop(0.5, 'rgba(255,255,255,0.02)'); sh.addColorStop(1, 'rgba(255,255,255,0)');
+    x2.fillStyle = sh; x2.fillRect(0, 900, 600, 200);
+    x2.restore();
+    // neon pinstripes along the diagonal top edge
+    const [p0, p1] = [pts[0], pts[1]];
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L;
+    const sgn = mirror ? -1 : 1;
+    [[5, LIME, 2.4], [10, PINK, 1.6], [14, PURPLE, 1.2]].forEach(([off, col, lw]) => {
+      x2.save(); x2.strokeStyle = col; x2.lineWidth = lw; x2.globalAlpha = 0.9;
+      x2.shadowColor = col; x2.shadowBlur = 6;
+      x2.beginPath(); x2.moveTo(p0[0] + nx * off * sgn + (mirror ? 0 : 0), p0[1] + ny * off); x2.lineTo(p1[0] + nx * off * sgn, p1[1] + ny * off); x2.stroke();
+      x2.restore();
+    });
+    // chrome bevel on the diagonal edge
+    x2.save(); x2.lineCap = 'round';
+    x2.strokeStyle = '#0a0a0c'; x2.lineWidth = 6; x2.beginPath(); x2.moveTo(p0[0], p0[1]); x2.lineTo(p1[0], p1[1]); x2.stroke();
+    x2.strokeStyle = v5MetalGrad(x2, p0[0], p0[1] - 3, p0[0], p0[1] + 3, V5_CHROME); x2.lineWidth = 3.4; x2.beginPath(); x2.moveTo(p0[0], p0[1]); x2.lineTo(p1[0], p1[1]); x2.stroke();
+    x2.restore();
+    // engraved badge plate
+    x2.save();
+    const bw = 104, bh = 44, bx = tx - bw / 2, by = ty - 24;
+    x2.fillStyle = 'rgba(0,0,0,0.55)'; v5RR(x2, bx + 2, by + 3, bw, bh, 6); x2.fill();
+    x2.fillStyle = v5MetalGrad(x2, bx, by, bx, by + bh, [[0, '#3a3e46'], [0.5, '#1c1e23'], [1, '#2a2d33']]); v5RR(x2, bx, by, bw, bh, 6); x2.fill();
+    x2.strokeStyle = mirror ? PINK : LIME; x2.lineWidth = 1.6; x2.globalAlpha = 0.85; v5RR(x2, bx + 1, by + 1, bw - 2, bh - 2, 5); x2.stroke(); x2.globalAlpha = 1;
+    [[bx + 6, by + 6], [bx + bw - 6, by + 6], [bx + 6, by + bh - 6], [bx + bw - 6, by + bh - 6]].forEach(([x, y]) => v5Bolt(x2, x, y, 2.4));
+    x2.restore();
+    graffiti(x2, txt, tx, ty - 7, 13, 0, mirror ? '#ffd6f6' : '#eaff8a', 1, 0, R, 90);
+    x2.restore();
+  };
+  apron([[64, 912], [188, 984], [188, 1100], [64, 1100]], 'IN THE TRAP', 124, 1030, false);
+  apron([[496, 912], [372, 984], [372, 1100], [496, 1100]], 'WE TRUST', 436, 1030, true);
+  x2.save(); x2.font = '9px ' + BODY; x2.fillStyle = 'rgba(217,210,182,0.6)'; x2.textAlign = 'center'; x2.fillText('HOODJUNKIES.WORLD', 124, 1044); x2.fillText('@HOOD_JUNKIES', 436, 1044); x2.restore();
+
+  // cabinet side rails: brushed gunmetal with inner recessed wall + corner bolts
+  const rail = (x, w) => {
+    x2.fillStyle = v5MetalGrad(x2, x, 0, x + w, 0, V5_GUNMETAL); x2.fillRect(x, 0, w, TH);
+    x2.save(); x2.globalAlpha = 0.18; x2.strokeStyle = '#ffffff'; x2.lineWidth = 0.6;
+    for (let y = 0; y < TH; y += 5) { x2.beginPath(); x2.moveTo(x + 1, y); x2.lineTo(x + w - 1, y + 2); x2.stroke(); }
+    x2.restore();
+    x2.fillStyle = 'rgba(0,0,0,0.7)'; x2.fillRect(x === 0 ? w - 2 : x, 0, 2, TH);
+  };
+  rail(0, 16); rail(584, 16);
+  // recessed inner cabinet walls just inside the rails
+  const iw = (x, dir) => {
+    const g = x2.createLinearGradient(x, 0, x + 10 * dir, 0); g.addColorStop(0, 'rgba(0,0,0,0.75)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x2.fillStyle = g; x2.fillRect(dir > 0 ? x : x - 10, 0, 10, TH);
+  };
+  iw(16, 1); iw(584, -1);
+  // neon rim accent on the rails
+  x2.fillStyle = 'rgba(204,255,0,0.75)'; x2.fillRect(7, 0, 1.6, TH);
+  x2.fillStyle = 'rgba(255,63,216,0.75)'; x2.fillRect(591, 0, 1.6, TH);
+  for (let y = 40; y < TH; y += 170) { v5Bolt(x2, 8, y, 4.2); v5Bolt(x2, 592, y, 4.2); }
+
+  // glossy chrome lockdown bar edge at the very bottom
+  x2.fillStyle = 'rgba(0,0,0,0.6)'; x2.fillRect(0, 1084, LW, 3);
+  x2.fillStyle = v5MetalGrad(x2, 0, 1087, 0, 1100, V5_CHROME); x2.fillRect(0, 1087, LW, 13);
+  x2.fillStyle = 'rgba(255,255,255,0.75)'; x2.fillRect(0, 1089, LW, 1.2);
+  x2.fillStyle = '#050507'; x2.fillRect(0, 1098, LW, 2);
+  for (let x = 30; x < LW; x += 90) v5Bolt(x2, x, 1093, 3.2);
+}
+
+// ---- static: solid painted slingshot plastics
+function v5StaticSlings(x2) {
+  const slings = [{ p: [[100, 792], [100, 876], [164, 922]], left: true }, { p: [[460, 792], [460, 876], [396, 922]], left: false }];
+  slings.forEach(({ p, left }) => {
+    const path = (pts) => { x2.beginPath(); pts.forEach(([x, y], i) => i ? x2.lineTo(x, y) : x2.moveTo(x, y)); x2.closePath(); };
+    const cx = (p[0][0] + p[1][0] + p[2][0]) / 3, cy = (p[0][1] + p[1][1] + p[2][1]) / 3;
+    const shrink = (k) => p.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]);
+    x2.save();
+    // under-plastic LED glow
+    x2.save(); x2.globalCompositeOperation = 'lighter';
+    const ug = x2.createRadialGradient(cx, cy, 4, cx, cy, 80); ug.addColorStop(0, left ? 'rgba(255,63,216,0.42)' : 'rgba(204,255,0,0.36)'); ug.addColorStop(1, 'rgba(0,0,0,0)');
+    x2.fillStyle = ug; x2.fillRect(cx - 80, cy - 80, 160, 160); x2.restore();
+    // cast shadow
+    x2.save(); x2.translate(5, 8); path(p); x2.fillStyle = 'rgba(0,0,0,0.55)'; x2.fill(); x2.restore();
+    // rubber bounce band around the perimeter (dark rubber with coloured edge)
+    x2.lineJoin = 'round';
+    path(p); x2.strokeStyle = '#0b0b0d'; x2.lineWidth = 11; x2.stroke();
+    path(p); x2.strokeStyle = '#26262b'; x2.lineWidth = 7; x2.stroke();
+    path(p); x2.strokeStyle = 'rgba(255,255,255,0.18)'; x2.lineWidth = 2; x2.stroke();
+    // plastic body: layered comic colours
+    const body = shrink(1);
+    path(body);
+    const bg = x2.createLinearGradient(cx - 30, 790, cx + 30, 925);
+    if (left) { bg.addColorStop(0, '#b832d6'); bg.addColorStop(0.5, '#ff3fd8'); bg.addColorStop(1, '#7a1a8f'); }
+    else { bg.addColorStop(0, '#8a3ff0'); bg.addColorStop(0.5, '#c04dff'); bg.addColorStop(1, '#4d1a99'); }
+    x2.fillStyle = bg; x2.fill();
+    x2.save(); path(body); x2.clip();
+    // halftone dots
+    x2.fillStyle = 'rgba(20,0,30,0.22)';
+    for (let y = 785; y < 930; y += 7) for (let x = 80; x < 480; x += 7) { x2.beginPath(); x2.arc(x + ((y / 7) % 2) * 3.5, y, 1.5, 0, 7); x2.fill(); }
+    // diagonal comic stripe
+    x2.fillStyle = left ? 'rgba(204,255,0,0.85)' : 'rgba(255,63,216,0.8)';
+    x2.beginPath(); x2.moveTo(cx - 60, cy + 14); x2.lineTo(cx + 60, cy - 26); x2.lineTo(cx + 60, cy - 14); x2.lineTo(cx - 60, cy + 26); x2.closePath(); x2.fill();
+    x2.fillStyle = 'rgba(255,255,255,0.75)';
+    x2.beginPath(); x2.moveTo(cx - 60, cy + 28); x2.lineTo(cx + 60, cy - 12); x2.lineTo(cx + 60, cy - 9); x2.lineTo(cx - 60, cy + 31); x2.closePath(); x2.fill();
+    // starburst behind the rock
+    x2.fillStyle = 'rgba(255,197,49,0.55)';
+    x2.beginPath();
+    for (let k = 0; k < 20; k++) { const a = k / 20 * Math.PI * 2, rr = k % 2 ? 11 : 24; const px = cx + Math.cos(a) * rr, py = cy + 2 + Math.sin(a) * rr; k ? x2.lineTo(px, py) : x2.moveTo(px, py); }
+    x2.closePath(); x2.fill();
+    if (IMG.rock) { x2.globalAlpha = 0.95; x2.drawImage(IMG.rock, cx - 15, cy - 13, 30, 30); x2.globalAlpha = 1; }
+    // bevel: light top edge, dark bottom edge
+    path(shrink(0.9)); x2.strokeStyle = 'rgba(255,255,255,0.35)'; x2.lineWidth = 2; x2.stroke();
+    // glossy specular strip
+    const gl = x2.createLinearGradient(cx - 30, cy - 40, cx + 10, cy + 10); gl.addColorStop(0, 'rgba(255,255,255,0.42)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+    x2.fillStyle = gl; x2.fillRect(cx - 60, cy - 80, 120, 90);
+    x2.restore();
+    // ink outline
+    path(body); x2.strokeStyle = '#08060c'; x2.lineWidth = 2.4; x2.stroke();
+    // chrome mounting posts + nuts at the three corners
+    p.forEach(([x, y]) => {
+      x2.save();
+      x2.fillStyle = 'rgba(0,0,0,0.5)'; x2.beginPath(); x2.arc(x + 2, y + 3, 9, 0, 7); x2.fill();
+      x2.fillStyle = '#111'; x2.beginPath(); x2.arc(x, y, 9, 0, 7); x2.fill();
+      const g = x2.createRadialGradient(x - 2.5, y - 3, 1, x, y, 7.5);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(0.4, '#cfd6dc'); g.addColorStop(0.8, '#6c737b'); g.addColorStop(1, '#2a2d33');
+      x2.fillStyle = g; x2.beginPath(); x2.arc(x, y, 7.2, 0, 7); x2.fill();
+      x2.strokeStyle = '#15171b'; x2.lineWidth = 1.2; x2.stroke();
+      x2.fillStyle = '#3a3e45'; x2.beginPath(); for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2 + 0.3; const px = x + Math.cos(a) * 3.4, py = y + Math.sin(a) * 3.4; k ? x2.lineTo(px, py) : x2.moveTo(px, py); } x2.closePath(); x2.fill();
+      x2.restore();
+    });
+    x2.restore();
+  });
+}
+
+// ---- dynamic: slingshot rubber faces (redrawn over the old neon band)
+function v5DrawSlingFaces() {
+  if (G.acid) return;
+  T.slings.forEach(s => {
+    const y0 = s.ay + HUD, y1 = s.by + HUD, fl = s.flash;
+    ctx.save(); ctx.lineCap = 'round';
+    if (fl > 0) { ctx.globalCompositeOperation = 'lighter'; glowAt(PINK, (s.ax + s.bx) / 2, (y0 + y1) / 2, 50, fl * 0.8); ctx.globalCompositeOperation = 'source-over'; }
+    ctx.strokeStyle = '#08080a'; ctx.lineWidth = 13; ctx.beginPath(); ctx.moveTo(s.ax, y0); ctx.lineTo(s.bx, y1); ctx.stroke();
+    ctx.strokeStyle = fl > 0.05 ? '#ffd2f4' : '#2a1a28'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(s.ax, y0); ctx.lineTo(s.bx, y1); ctx.stroke();
+    ctx.strokeStyle = fl > 0.05 ? '#ffffff' : PINK; ctx.lineWidth = 3.2; ctx.globalAlpha = fl > 0.05 ? 1 : 0.9;
+    if (fl <= 0.05 && !headless) { ctx.shadowColor = PINK; ctx.shadowBlur = 8; }
+    ctx.beginPath(); ctx.moveTo(s.ax - 1, y0 - 1.5); ctx.lineTo(s.bx - 1, y1 - 1.5); ctx.stroke();
+    ctx.restore();
+  });
+}
+
+// ---- dynamic: sculpted 3D flippers
+function v5FlipperShape(f, pad, ox, oy) {
+  const ca = Math.cos(f.a), sa = Math.sin(f.a), x0 = f.px + (ox || 0), y0 = f.py + HUD + (oy || 0), x1 = x0 + ca * f.len, y1 = y0 + sa * f.len;
+  const nx = -sa, ny = ca;
+  ctx.beginPath(); ctx.arc(x0, y0, f.r0 + pad, Math.atan2(ny, nx), Math.atan2(-ny, -nx)); ctx.arc(x1, y1, f.r1 + pad, Math.atan2(-ny, -nx), Math.atan2(ny, nx)); ctx.closePath();
+  return { x0, y0, x1, y1, ca, sa, nx, ny };
+}
+function v5DrawFlipper(f, mini) {
+  const held = f.held;
+  ctx.save();
+  // cast shadow on the playfield
+  v5FlipperShape(f, 3, 6, 9); ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fill();
+  v5FlipperShape(f, 1, 3.5, 5.5); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fill();
+  // thick rubber ring
+  const g0 = v5FlipperShape(f, mini ? 3 : 4.5);
+  ctx.fillStyle = '#07070a'; ctx.fill();
+  v5FlipperShape(f, mini ? 2 : 3.2);
+  const rg = ctx.createLinearGradient(g0.x0, g0.y0 - 14, g0.x0, g0.y0 + 14);
+  rg.addColorStop(0, '#4a4a52'); rg.addColorStop(0.45, '#1c1c21'); rg.addColorStop(1, '#0a0a0d');
+  ctx.fillStyle = rg; ctx.fill();
+  // neon rubber trim line
+  v5FlipperShape(f, mini ? 1.6 : 2.4);
+  ctx.strokeStyle = held ? '#f4ffb0' : mini ? CYAN : LIME; ctx.lineWidth = mini ? 1.2 : 1.6;
+  if (!headless) { ctx.shadowColor = mini ? CYAN : LIME; ctx.shadowBlur = held ? 14 : 6; }
+  ctx.stroke(); ctx.shadowBlur = 0;
+  // molded body (ivory with lime tint), bevel shading across the width
+  const g1 = v5FlipperShape(f, 0);
+  const bx = -g1.ny, by = g1.nx; // across
+  const bg = ctx.createLinearGradient(g1.x0 + bx * 12, g1.y0 + by * 12, g1.x0 - bx * 12, g1.y0 - by * 12);
+  if (mini) { bg.addColorStop(0, '#ffffff'); bg.addColorStop(0.35, '#d8fffb'); bg.addColorStop(0.7, '#5fe0d6'); bg.addColorStop(1, '#1d7f86'); }
+  else { bg.addColorStop(0, '#fefff0'); bg.addColorStop(0.3, '#ecff9a'); bg.addColorStop(0.62, LIME); bg.addColorStop(1, '#5f7d00'); }
+  ctx.fillStyle = bg; ctx.fill();
+  // lower bevel shadow band
+  ctx.save(); v5FlipperShape(f, 0); ctx.clip();
+  ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.lineWidth = mini ? 3 : 5;
+  ctx.beginPath(); ctx.moveTo(g1.x0 - bx * (mini ? 6 : 9), g1.y0 - by * (mini ? 6 : 9)); ctx.lineTo(g1.x1 - bx * (mini ? 4 : 5), g1.y1 - by * (mini ? 4 : 5)); ctx.stroke();
+  // glossy top highlight
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = mini ? 1.4 : 2.2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(g1.x0 + g1.ca * 12 + bx * (mini ? 3 : 5), g1.y0 + g1.sa * 12 + by * (mini ? 3 : 5)); ctx.lineTo(g1.x1 - g1.ca * 6 + bx * (mini ? 2 : 3), g1.y1 - g1.sa * 6 + by * (mini ? 2 : 3)); ctx.stroke();
+  if (!mini) {
+    ctx.font = '9px ' + FONT; ctx.save(); ctx.translate((g1.x0 + g1.x1) / 2, (g1.y0 + g1.y1) / 2); ctx.rotate(f.side ? f.a - Math.PI : f.a); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(10,14,4,0.9)'; ctx.fillText('JUNKIE', 0, 1); ctx.restore();
+  }
+  ctx.restore();
+  // ink edge
+  v5FlipperShape(f, 0); ctx.strokeStyle = 'rgba(8,10,4,0.85)'; ctx.lineWidth = 1.2; ctx.stroke();
+  // chrome pivot bolt
+  const px = f.px, py = f.py + HUD, pr = mini ? 4.2 : 6.2;
+  ctx.fillStyle = '#0b0b0d'; ctx.beginPath(); ctx.arc(px, py, pr + 1.6, 0, 7); ctx.fill();
+  const pg = ctx.createRadialGradient(px - pr * 0.35, py - pr * 0.4, 0.5, px, py, pr);
+  pg.addColorStop(0, '#ffffff'); pg.addColorStop(0.4, '#d3d9de'); pg.addColorStop(0.8, '#6d747c'); pg.addColorStop(1, '#2b2e34');
+  ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(px, py, pr, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(20,20,24,0.9)'; ctx.lineWidth = Math.max(1, pr * 0.3); ctx.beginPath(); ctx.moveTo(px - pr * 0.55, py); ctx.lineTo(px + pr * 0.55, py); ctx.stroke();
+  ctx.restore();
+}
+drawFlippers = function () { T.flippers.forEach(f => { if (!f.mini) v5DrawFlipper(f, false); }); };
+drawMiniFlipper = function () { if (!T.mini || G.acid) return; v5DrawFlipper(T.mini, true); };
+
+// ---- dynamic: glossy 3D pop bumpers ("stoves")
+function v5DrawBumpers() {
+  if (G.acid) return;
+  const t = G.time;
+  T.bumpers.forEach((c, i) => {
+    const x = c.x, y = c.y + HUD, fl = c.flash, rr = c.r;
+    const col = i === 2 ? AMBER : i === 1 ? PINK : LIME;
+    const face = IMG['face' + ((G.litChar || 0) + i) % 5];
+    ctx.save();
+    // radial light pool cast onto the deck art
+    ctx.globalCompositeOperation = 'lighter';
+    glowAt(col, x, y + 6, rr + 46 + fl * 22, 0.32 + fl * 0.5);
+    ctx.globalCompositeOperation = 'source-over';
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(x + 5, y + 8, rr + 12, rr + 9, 0, 0, 7); ctx.fill();
+    // chrome skirt ring
+    const sk = ctx.createRadialGradient(x - 8, y - 10, rr * 0.6, x, y, rr + 12);
+    sk.addColorStop(0, '#f6f8fa'); sk.addColorStop(0.35, '#9aa2aa'); sk.addColorStop(0.6, '#3d424a'); sk.addColorStop(0.8, '#c5ccd3'); sk.addColorStop(1, '#1c1f24');
+    ctx.fillStyle = sk; ctx.beginPath(); ctx.arc(x, y, rr + 11, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#07080a'; ctx.lineWidth = 2; ctx.stroke();
+    // neon ring inset in the skirt
+    ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.globalAlpha = 0.9;
+    if (!headless) { ctx.shadowColor = col; ctx.shadowBlur = 10 + fl * 14; }
+    ctx.beginPath(); ctx.arc(x, y, rr + 6.5, 0, 7); ctx.stroke(); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+    // skirt rivets
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2 + 0.5; v5Bolt(ctx, x + Math.cos(a) * (rr + 9), y + Math.sin(a) * (rr + 9), 1.7); }
+    // translucent neon dome cap with portrait inside
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, rr + 1, 0, 7); ctx.clip();
+    ctx.fillStyle = '#0a0a0c'; ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
+    if (face) { ctx.globalAlpha = 0.98; ctx.drawImage(face, x - rr, y - rr, rr * 2, rr * 2); ctx.globalAlpha = 1; }
+    const tint = ctx.createRadialGradient(x, y, rr * 0.3, x, y, rr + 1);
+    tint.addColorStop(0, hexA(col, 0.05)); tint.addColorStop(0.75, hexA(col, 0.22)); tint.addColorStop(1, hexA(col, 0.6));
+    ctx.fillStyle = tint; ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
+    if (fl > 0) { ctx.fillStyle = 'rgba(255,255,255,' + (fl * 0.6) + ')'; ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2); }
+    // glass highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.ellipse(x - rr * 0.38, y - rr * 0.48, rr * 0.42, rr * 0.2, -0.6, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, rr - 3, 0.4, 2.2); ctx.stroke();
+    ctx.restore();
+    // dome rim
+    ctx.strokeStyle = fl > 0.2 ? '#ffffff' : '#e6ebef'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(x, y, rr + 1, 0, 7); ctx.stroke();
+    ctx.strokeStyle = '#0a0a0c'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, rr + 2.6, 0, 7); ctx.stroke();
+    // hit shockwave ring
+    if (fl > 0.02) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = hexA(col, fl * 0.9); ctx.lineWidth = 2 + fl * 3;
+      ctx.beginPath(); ctx.arc(x, y, rr + 12 + (1 - fl) * 34, 0, 7); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,' + (fl * 0.6) + ')'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(x, y, rr + 8 + (1 - fl) * 22, 0, 7); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  });
+}
+drawBumperSkirts = function () {};
+
+// ---- dynamic: mirror-bright chrome pinball
+const _drawBallV4 = drawBall;
+drawBall = function (b) {
+  const x = b.x, y = b.y + HUD, lift = b.state === 'ramp' ? 1.25 : 1, r = b.r * lift;
+  if (!G.acid && b.state !== 'held' && b.state !== 'acidhold') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.32)'; ctx.beginPath(); ctx.ellipse(x + 6, y + 9, r * 1.15, r * 0.9, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(x + 3.5, y + 5.5, r * 0.95, r * 0.8, 0, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  _drawBallV4(b);
+  if (G.acid) return;
+  ctx.save();
+  // neon rim reflections from the table lights: lime upper-left, magenta lower-right
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(204,255,0,0.75)'; ctx.beginPath(); ctx.arc(x, y, r - 1, Math.PI * 0.95, Math.PI * 1.5); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,63,216,0.7)'; ctx.beginPath(); ctx.arc(x, y, r - 1, Math.PI * 0.05, Math.PI * 0.55); ctx.stroke();
+  // crisp mirror highlight + tiny secondary sparkle
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(x - r * 0.34, y - r * 0.38, r * 0.24, r * 0.15, -0.7, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.arc(x + r * 0.3, y + r * 0.32, r * 0.09, 0, 7); ctx.fill();
+  ctx.restore();
+};
+
+// ---- dynamic: recessed acrylic arrow inserts
+drawArrowInserts = function () {
+  if (G.acid) return;
+  for (const s of SHOTS) {
+    const [x, y] = SHOT_POS[s];
+    const st = arrowInsertState(s);
+    const dir = s === 'lorbit' ? -0.18 : s === 'rorbit' ? 0.18 : 0;
+    const size = 14;
+    const idleCol = s === 'saucer' ? GOLD : s.includes('ramp') ? LIME : PINK;
+    const col = st.on ? st.col : idleCol;
+    const a = st.on ? st.a : 0.72 + 0.12 * Math.sin(G.time * 2 + x);
+    ctx.save();
+    ctx.translate(x, y + HUD + 30);
+    ctx.rotate(dir);
+    const tri = (k, oy) => { ctx.beginPath(); ctx.moveTo(0, -size * 1.5 * k + (oy || 0)); ctx.lineTo(size * 1.2 * k, size * 0.9 * k + (oy || 0)); ctx.lineTo(-size * 1.2 * k, size * 0.9 * k + (oy || 0)); ctx.closePath(); };
+    // light spill on the deck
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(col, 0, 0, size * 3.2, (st.on ? 0.55 : 0.28) * a); ctx.restore();
+    // recessed shadow + bezel
+    tri(1.25, 3); ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fill();
+    tri(1.22); ctx.fillStyle = v5MetalGrad(ctx, 0, -size * 1.8, 0, size * 1.2, V5_CHROME); ctx.fill();
+    tri(1.08); ctx.fillStyle = '#060608'; ctx.fill();
+    // acrylic lens
+    tri(0.92);
+    const lg = ctx.createLinearGradient(0, -size * 1.4, 0, size * 0.9);
+    lg.addColorStop(0, '#ffffff'); lg.addColorStop(0.25, col); lg.addColorStop(1, col);
+    ctx.globalAlpha = a; ctx.fillStyle = lg; ctx.fill();
+    ctx.globalAlpha = 1;
+    // inner glow core
+    tri(0.55, size * 0.15); ctx.fillStyle = st.on ? 'rgba(255,255,255,0.85)' : hexA(col, 0.55); ctx.fill();
+    // glass gloss
+    ctx.save(); tri(0.92); ctx.clip(); ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.beginPath(); ctx.moveTo(-size, -size * 0.2); ctx.lineTo(size * 0.2, -size * 1.4); ctx.lineTo(size * 0.55, -size * 1.4); ctx.lineTo(-size * 0.6, size * 0.2); ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1; tri(0.92); ctx.stroke();
+    ctx.restore();
+  }
+};
+
+// ---- dynamic: tinted acrylic ramp channels with twin chrome rails and entrance gates
+drawAcrylicRamps = function () {
+  const ramp = (path, col) => {
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const tr = (ox, oy) => { ctx.beginPath(); path.forEach(([x, y], i) => { const yy = y + HUD + (oy || 0); const xx = x + (ox || 0); i ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); }); };
+    // cast shadow
+    ctx.globalAlpha = 0.45; ctx.strokeStyle = '#000'; ctx.lineWidth = 38; tr(8, 12); ctx.stroke();
+    // dark channel base
+    ctx.globalAlpha = 0.55; ctx.strokeStyle = '#05040a'; ctx.lineWidth = 30; tr(0, 0); ctx.stroke();
+    // tinted glass
+    ctx.globalAlpha = 0.42; ctx.strokeStyle = col; ctx.lineWidth = 26; tr(0, 0); ctx.stroke();
+    ctx.globalAlpha = 0.22; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 12; tr(-3, -2); ctx.stroke();
+    ctx.globalAlpha = 0.35; ctx.strokeStyle = col; ctx.lineWidth = 3; tr(0, 0); ctx.stroke();
+    // twin chrome rails
+    ctx.globalAlpha = 1;
+    for (const off of [-12, 12]) {
+      ctx.strokeStyle = '#0a0b0d'; ctx.lineWidth = 6.4; tr(off, 0); ctx.stroke();
+      ctx.strokeStyle = '#7c848d'; ctx.lineWidth = 4.6; tr(off, 0); ctx.stroke();
+      ctx.strokeStyle = '#f7fafc'; ctx.lineWidth = 1.6; tr(off - 1.2, -1.2); ctx.stroke();
+      ctx.strokeStyle = hexA(col, 0.55); ctx.lineWidth = 1; tr(off + 1.4, 1.4); ctx.stroke();
+    }
+    // entrance gate at the bottom of the ramp
+    const [ex, ey] = path[path.length - 1];
+    ctx.save(); ctx.translate(ex, ey + HUD);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(-17, 1, 34, 7);
+    ctx.fillStyle = v5MetalGrad(ctx, 0, -4, 0, 4, V5_CHROME); v5RR(ctx, -17, -4, 34, 7, 3); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+  };
+  ramp(RAMP_L, LIME); ramp(RAMP_R, PINK);
+};
+
+// ---- dynamic: ball save insert (kept between the flippers, clear of Overdrive)
+drawBallSaveLamp = function () {
+  if (!(G.mode === 'play' || G.mode === 'paused') || G.acid || G.ballSave <= 0) return;
+  const warn = G.ballSave <= 3, t = G.time;
+  const blink = warn ? (Math.sin(t * (G.ballSave < 1.5 ? 30 : 20)) > 0 ? 1 : 0.15) : 0.95;
+  const x = 280, y = 936 + HUD, col = warn ? DANGER : LIME;
+  ctx.save();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(col, x, y, warn ? 64 : 48, 0.5 * blink); ctx.restore();
+  // bezel
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; v5RR(ctx, x - 66, y - 15, 132, 32, 15); ctx.fill();
+  ctx.fillStyle = v5MetalGrad(ctx, x, y - 18, x, y + 18, V5_CHROME); v5RR(ctx, x - 66, y - 17, 132, 32, 16); ctx.fill();
+  ctx.globalAlpha = blink;
+  const lg = ctx.createLinearGradient(0, y - 14, 0, y + 12);
+  lg.addColorStop(0, warn ? '#ffd2cc' : '#f4ffb8'); lg.addColorStop(0.4, col); lg.addColorStop(1, warn ? '#8a1a10' : '#5f7a00');
+  ctx.fillStyle = lg; v5RR(ctx, x - 62, y - 13, 124, 24, 12); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; v5RR(ctx, x - 56, y - 11, 112, 6, 3); ctx.fill();
+  ctx.font = '13px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#0a0c04';
+  ctx.fillText(warn ? 'BALL SAVE ' + Math.ceil(G.ballSave) : 'BALL SAVE', x, y);
+  ctx.restore();
+};
+
+// ---- dynamic: Overdrive meter on the lower centre apron, below the flippers
+OD_BTN.x = 196; OD_BTN.y = 1046; OD_BTN.w = 168; OD_BTN.h = 30;
+drawOverdriveMeter = function () {
+  if (G.acid || !(G.mode === 'play' || G.mode === 'paused')) return;
+  const r = OD_BTN, x = r.x, y = r.y + HUD, w = r.w, h = r.h;
+  const ready = !OD.active && OD.meter >= 100;
+  const frac = OD.active ? clamp(OD.t / OD.dur, 0, 1) : OD.meter / 100;
+  const col = OD.active ? '#c77dff' : ready ? GOLD : LIME;
+  ctx.save();
+  if (ready || OD.active) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(col, x + w / 2, y + h / 2, 90, 0.35 + 0.2 * Math.abs(Math.sin(G.time * 6))); ctx.restore(); }
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; v5RR(ctx, x - 3, y - 1, w + 8, h + 7, 8); ctx.fill();
+  ctx.fillStyle = v5MetalGrad(ctx, x, y - 4, x, y + h + 4, V5_CHROME); v5RR(ctx, x - 4, y - 4, w + 8, h + 8, 8); ctx.fill();
+  ctx.fillStyle = '#07070a'; v5RR(ctx, x, y, w, h, 5); ctx.fill();
+  // segmented fill
+  ctx.save(); v5RR(ctx, x, y, w, h, 5); ctx.clip();
+  const fg = ctx.createLinearGradient(x, y, x, y + h);
+  fg.addColorStop(0, '#ffffff'); fg.addColorStop(0.25, col); fg.addColorStop(1, OD.active ? '#5a1f8a' : ready ? '#9a6a00' : '#5f7a00');
+  ctx.fillStyle = fg; ctx.globalAlpha = 0.92; ctx.fillRect(x + 2, y + 2, (w - 4) * frac, h - 4);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  for (let k = 1; k < 10; k++) ctx.fillRect(x + (w * k) / 10 - 1, y, 2, h);
+  ctx.restore();
+  ctx.strokeStyle = ready ? GOLD : OD.active ? '#e2c2ff' : 'rgba(204,255,0,0.6)'; ctx.lineWidth = 1.4; v5RR(ctx, x, y, w, h, 5); ctx.stroke();
+  ctx.font = '12px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const label = OD.active ? 'OVERDRIVE ' + Math.ceil(OD.t) : ready ? 'OVERDRIVE READY' : 'OVERDRIVE ' + Math.floor(OD.meter) + '%';
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(label, x + w / 2, y + h / 2 + 1);
+  ctx.fillStyle = '#ffffff'; ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+};
+
+// ---- top HUD: arcade backbox bezel
+const _drawHUDV4 = drawHUD;
+drawHUD = function () {
+  _drawHUDV4();
+  const ci = hudPortrait();
+  ctx.save();
+  // brushed dark metal backbox frame around the whole HUD
+  ctx.fillStyle = v5MetalGrad(ctx, 0, 0, 0, 10, V5_GUNMETAL); ctx.fillRect(0, 0, LW, 8);
+  ctx.fillStyle = v5MetalGrad(ctx, 0, 0, 10, 0, V5_GUNMETAL); ctx.fillRect(0, 0, 8, HUD);
+  ctx.fillStyle = v5MetalGrad(ctx, LW - 10, 0, LW, 0, V5_GUNMETAL); ctx.fillRect(LW - 8, 0, 8, HUD);
+  [[6, 6], [LW - 6, 6], [6, HUD - 12], [LW - 6, HUD - 12]].forEach(([x, y]) => v5Bolt(ctx, x, y, 3.2));
+  // portrait frame: chrome + glowing crew colour border
+  const pc = CHARS[ci].color;
+  ctx.strokeStyle = v5MetalGrad(ctx, 8, 8, 156, 156, V5_CHROME); ctx.lineWidth = 5; ctx.strokeRect(9, 9, 146, 146);
+  ctx.strokeStyle = pc; ctx.lineWidth = 2.5;
+  if (!headless) { ctx.shadowColor = pc; ctx.shadowBlur = 12; }
+  ctx.strokeRect(13, 13, 138, 138); ctx.shadowBlur = 0;
+  // DMD glass: dark bezel + diagonal reflection
+  ctx.strokeStyle = v5MetalGrad(ctx, 160, 8, 160, 156, V5_CHROME); ctx.lineWidth = 4; ctx.strokeRect(162, 10, LW - 164 - 10, 144);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(164, 12, LW - 176, 140); ctx.clip();
+  ctx.globalAlpha = 0.07; ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.moveTo(200, 12); ctx.lineTo(270, 12); ctx.lineTo(200, 152); ctx.lineTo(150, 152); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(290, 12); ctx.lineTo(312, 12); ctx.lineTo(242, 152); ctx.lineTo(226, 152); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // neon rim accent along the bottom edge of the backbox
+  const rim = ctx.createLinearGradient(0, 0, LW, 0); rim.addColorStop(0, LIME); rim.addColorStop(0.5, '#f4ffb0'); rim.addColorStop(1, PINK);
+  ctx.fillStyle = rim; ctx.fillRect(0, HUD - 5, LW, 5);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(0, HUD - 5, LW, 1);
+  ctx.restore();
+};
+
+// ---- title screen: arcade backglass
+function v5GlassPanel(x, y, w, h, r, accent) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; v5RR(ctx, x + 3, y + 5, w, h, r); ctx.fill();
+  const g = ctx.createLinearGradient(x, y, x, y + h); g.addColorStop(0, 'rgba(16,10,28,0.82)'); g.addColorStop(1, 'rgba(5,3,10,0.88)');
+  ctx.fillStyle = g; v5RR(ctx, x, y, w, h, r); ctx.fill();
+  ctx.strokeStyle = accent || 'rgba(204,255,0,0.55)'; ctx.lineWidth = 1.6; v5RR(ctx, x, y, w, h, r); ctx.stroke();
+  ctx.save(); v5RR(ctx, x, y, w, h, r); ctx.clip();
+  const sh = ctx.createLinearGradient(x, y, x + w * 0.4, y + h); sh.addColorStop(0, 'rgba(255,255,255,0.08)'); sh.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sh; ctx.fillRect(x, y, w, h);
+  ctx.restore();
+  ctx.restore();
+}
+drawTitle = function () {
+  ctx.save();
+  if (IMG.backglass) ctx.drawImage(IMG.backglass, 0, HUD, LW, TH);
+  else { ctx.fillStyle = '#050605'; ctx.fillRect(0, HUD, LW, TH); }
+  // vignette so the logo and menu stay readable over the mural edges
+  const vg = ctx.createRadialGradient(LW / 2, HUD + 420, 80, LW / 2, HUD + 520, 760);
+  vg.addColorStop(0, 'rgba(4,2,10,0.30)'); vg.addColorStop(0.6, 'rgba(4,2,10,0.55)'); vg.addColorStop(1, 'rgba(2,1,6,0.86)');
+  ctx.fillStyle = vg; ctx.fillRect(0, HUD, LW, TH);
+  const t = G.time;
+  // logo glow
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(LIME, LW / 2, HUD + 170, 300, 0.22 + 0.05 * Math.sin(t * 2)); ctx.restore();
+  if (IMG.wordmark) { const w = 520, h = w * IMG.wordmark.height / IMG.wordmark.width; ctx.save(); ctx.translate(LW / 2, HUD + 168); ctx.rotate(-0.04 + Math.sin(t * 1.3) * 0.01); ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 6; ctx.drawImage(IMG.wordmark, -w / 2, -h / 2, w, h); ctx.restore(); }
+  ctx.restore();
+  drawTitleV3();
+  // cabinet side rails framing the backglass
+  ctx.save();
+  ctx.fillStyle = v5MetalGrad(ctx, 0, 0, 12, 0, V5_GUNMETAL); ctx.fillRect(0, HUD, 10, TH);
+  ctx.fillStyle = v5MetalGrad(ctx, LW - 12, 0, LW, 0, V5_GUNMETAL); ctx.fillRect(LW - 10, HUD, 10, TH);
+  ctx.fillStyle = 'rgba(204,255,0,0.7)'; ctx.fillRect(4, HUD, 1.4, TH);
+  ctx.fillStyle = 'rgba(255,63,216,0.7)'; ctx.fillRect(LW - 6, HUD, 1.4, TH);
+  ctx.fillStyle = v5MetalGrad(ctx, 0, LH - 12, 0, LH, V5_CHROME); ctx.fillRect(0, LH - 10, LW, 10);
+  ctx.restore();
+};
+drawTitleV3 = function () {
+  ctx.save();
+  v5GlassPanel(26, CREW_Y - 30, LW - 52, 184, 12, 'rgba(204,255,0,0.45)');
+  drawCrewSelector();
+  drawPlayBtn();
+  drawSmallBtn(TITLE_HS_BTN, 'HIGH SCORES', true);
+  drawSmallBtn(TITLE_RULES_BTN, 'HOW TO PLAY', false);
+  v5GlassPanel(30, HUD + 610, LW - 60, 146, 10, 'rgba(255,197,49,0.55)');
+  drawDailyPanel(HUD + 632, false);
+  // crew lineup on a lit stage strip
+  const sg = ctx.createLinearGradient(0, HUD + 770, 0, HUD + 940); sg.addColorStop(0, 'rgba(4,2,10,0)'); sg.addColorStop(0.4, 'rgba(4,2,10,0.55)'); sg.addColorStop(1, 'rgba(4,2,10,0.2)');
+  ctx.fillStyle = sg; ctx.fillRect(10, HUD + 770, LW - 20, 180);
+  for (let k = 0; k < 5; k++) {
+    const img = IMG['cut' + k]; if (!img) continue;
+    const on = k === CREW.sel;
+    if (on) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(CHARS[k].color, 10 + k * 116 + 73, HUD + 850 + (k % 2) * 12, 90, 0.45); ctx.restore(); }
+    ctx.save(); ctx.globalAlpha = on ? 1 : 0.62; ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4; ctx.drawImage(img, 10 + k * 116, HUD + 778 + (k % 2) * 12, 146, 146); ctx.restore();
+  }
+  if (CHAL.on) drawPill('CHALLENGE FROM ' + challengeBy() + ' · BEAT ' + fmt(CHAL.score), LW / 2, HUD + 436, PINK, 520);
+  ctx.restore();
+};
+drawPlayBtn = function () {
+  const r = PLAY_BTN, pulse = 0.55 + 0.45 * Math.sin(G.time * 3.2);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; v5RR(ctx, r.x + 3, r.y + 6, r.w, r.h, 10); ctx.fill();
+  const g = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h); g.addColorStop(0, '#f2ff9a'); g.addColorStop(0.45, LIME); g.addColorStop(1, '#6f9400');
+  ctx.fillStyle = g; v5RR(ctx, r.x, r.y, r.w, r.h, 10); ctx.fill();
+  ctx.strokeStyle = '#f7ffd0'; ctx.lineWidth = 3;
+  if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 18 + pulse * 16; }
+  v5RR(ctx, r.x, r.y, r.w, r.h, 10); ctx.stroke(); ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(255,255,255,0.35)'; v5RR(ctx, r.x + 8, r.y + 5, r.w - 16, r.h * 0.32, 6); ctx.fill();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#0a0e02'; ctx.font = '38px ' + FONT;
+  ctx.fillText('PLAY', r.x + r.w / 2, r.y + r.h / 2 + 2);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+};
+drawSmallBtn = function (r, label, primary) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; v5RR(ctx, r.x + 2, r.y + 4, r.w, r.h, 8); ctx.fill();
+  const g = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h); g.addColorStop(0, 'rgba(30,22,46,0.95)'); g.addColorStop(1, 'rgba(8,5,14,0.95)');
+  ctx.fillStyle = g; v5RR(ctx, r.x, r.y, r.w, r.h, 8); ctx.fill();
+  ctx.strokeStyle = LIME; ctx.lineWidth = 2.5; if (!headless) { ctx.shadowColor = LIME; ctx.shadowBlur = 10; }
+  v5RR(ctx, r.x, r.y, r.w, r.h, 8); ctx.stroke(); ctx.shadowBlur = 0;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = LIME; fitFont(ctx, label, 22, r.w - 18); ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+};
 
 // boot (after all feature blocks are initialised)
 buildTable(); buildAcid(); installMiniFlipper();
